@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "Tear Mineiro",
+    "slug": "tear-mineiro",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/logo.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/logo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.tearmineiro.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/logo.png",
+        "backgroundColor": "#ffffff"
+      }
+    },
+    "web": {},
+    "extra": {
+      "eas": {
+        "projectId": "a925b329-ff8c-45ae-a0d0-328561e3396d"
+      }
+    },
+    "plugins": [
+      "expo-sharing",
+      "expo-font"
+    ]
+  }
+}
