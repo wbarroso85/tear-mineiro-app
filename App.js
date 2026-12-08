@@ -1,6 +1,15 @@
-﻿import React, { useEffect } from 'react';
-import { Platform, View, ActivityIndicator, Text } from 'react-native';
-import { NavigationContainer } from '@react-navigation/native';
+﻿import React, { useEffect, useState, useRef } from 'react';
+import {
+  Platform,
+  View,
+  ActivityIndicator,
+  Text,
+  Modal,
+  TouchableOpacity,
+  ScrollView,
+  StyleSheet,
+} from 'react-native';
+import { NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,6 +27,27 @@ const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
 const BRAND_GREEN = '#346339';
 
+function getHojeLocalISO() {
+  const d = new Date();
+  const ano = d.getFullYear();
+  const mes = String(d.getMonth() + 1).padStart(2, '0');
+  const dia = String(d.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+}
+
+function formatarDataBR(iso) {
+  if (!iso) return '';
+  const [ano, mes, dia] = iso.split('-');
+  return `${dia}/${mes}/${ano}`;
+}
+
+function formatarMoeda(valor) {
+  return Number(valor || 0).toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  });
+}
+
 function ClientesStack() {
   return (
     <Stack.Navigator screenOptions={{ headerShown: false }}>
@@ -27,13 +57,36 @@ function ClientesStack() {
   );
 }
 
-function MainTabs() {
+function MainTabs({ navigationRef }) {
   const insets = useSafeAreaInsets();
-  const { loading } = useStore();
+  const { loading, parcelas, marcarParcelaComoPaga } = useStore();
+  const [modalVisivel, setModalVisivel] = useState(false);
+  const alertaJaExibido = useRef(false);
 
   const isWeb = Platform.OS === 'web';
   const bottomPadding = isWeb ? 38 : Math.max(insets.bottom, 8);
   const tabBarHeight = isWeb ? 102 : 60 + bottomPadding;
+
+  const hojeISO = getHojeLocalISO();
+
+  const parcelasHoje = parcelas.filter(
+    (p) => !p.paga && p.vencimentoISO === hojeISO
+  );
+  const parcelasAtrasadas = parcelas.filter(
+    (p) => !p.paga && p.vencimentoISO && p.vencimentoISO < hojeISO
+  );
+
+  useEffect(() => {
+    if (!loading && !alertaJaExibido.current) {
+      alertaJaExibido.current = true;
+      if (parcelasHoje.length > 0 || parcelasAtrasadas.length > 0) {
+        setModalVisivel(true);
+      }
+    }
+  }, [loading, parcelasHoje.length, parcelasAtrasadas.length]);
+
+  const totalHoje = parcelasHoje.reduce((acc, p) => acc + p.valor, 0);
+  const totalAtrasado = parcelasAtrasadas.reduce((acc, p) => acc + p.valor, 0);
 
   if (loading) {
     return (
@@ -47,55 +100,168 @@ function MainTabs() {
   }
 
   return (
-    <Tab.Navigator
-      screenOptions={({ route }) => ({
-        headerShown: false,
-        tabBarActiveTintColor: BRAND_GREEN,
-        tabBarInactiveTintColor: '#666666',
-        tabBarHideOnKeyboard: true,
-        tabBarStyle: {
-          backgroundColor: '#FFFFFF',
-          borderTopWidth: 1,
-          borderTopColor: '#E0E0E0',
-          height: tabBarHeight,
-          paddingTop: 8,
-          paddingBottom: bottomPadding,
-          elevation: 8,
-        },
-        tabBarItemStyle: {
-          justifyContent: 'center',
-          alignItems: 'center',
-          paddingVertical: 2,
-        },
-        tabBarLabelStyle: {
-          fontSize: 12,
-          fontWeight: '600',
-          marginTop: 2,
-        },
-        tabBarIcon: ({ focused, color }) => {
-          let iconName = 'ellipse';
-          if (route.name === 'Nova Compra') {
-            iconName = focused ? 'cart' : 'cart-outline';
-          } else if (route.name === 'Pedidos') {
-            iconName = focused ? 'receipt' : 'receipt-outline';
-          } else if (route.name === 'Clientes') {
-            iconName = focused ? 'people' : 'people-outline';
-          } else if (route.name === 'Estoque') {
-            iconName = focused ? 'cube' : 'cube-outline';
-          }
-          return <Ionicons name={iconName} size={23} color={color} />;
-        },
-      })}
-    >
-      <Tab.Screen name="Nova Compra" component={PdvScreen} />
-      <Tab.Screen name="Pedidos" component={PedidosAgendaScreen} />
-      <Tab.Screen name="Clientes" component={ClientesStack} />
-      <Tab.Screen name="Estoque" component={EstoqueScreen} />
-    </Tab.Navigator>
+    <>
+      <Tab.Navigator
+        screenOptions={({ route }) => ({
+          headerShown: false,
+          tabBarActiveTintColor: BRAND_GREEN,
+          tabBarInactiveTintColor: '#666666',
+          tabBarHideOnKeyboard: true,
+          tabBarStyle: {
+            backgroundColor: '#FFFFFF',
+            borderTopWidth: 1,
+            borderTopColor: '#E0E0E0',
+            height: tabBarHeight,
+            paddingTop: 8,
+            paddingBottom: bottomPadding,
+            elevation: 8,
+          },
+          tabBarItemStyle: {
+            justifyContent: 'center',
+            alignItems: 'center',
+            paddingVertical: 2,
+          },
+          tabBarLabelStyle: {
+            fontSize: 12,
+            fontWeight: '600',
+            marginTop: 2,
+          },
+          tabBarIcon: ({ focused, color }) => {
+            let iconName = 'ellipse';
+            if (route.name === 'Nova Compra') {
+              iconName = focused ? 'cart' : 'cart-outline';
+            } else if (route.name === 'Pedidos') {
+              iconName = focused ? 'receipt' : 'receipt-outline';
+            } else if (route.name === 'Clientes') {
+              iconName = focused ? 'people' : 'people-outline';
+            } else if (route.name === 'Estoque') {
+              iconName = focused ? 'cube' : 'cube-outline';
+            }
+            return <Ionicons name={iconName} size={23} color={color} />;
+          },
+        })}
+      >
+        <Tab.Screen name="Nova Compra" component={PdvScreen} />
+        <Tab.Screen name="Pedidos" component={PedidosAgendaScreen} />
+        <Tab.Screen name="Clientes" component={ClientesStack} />
+        <Tab.Screen name="Estoque" component={EstoqueScreen} />
+      </Tab.Navigator>
+
+      <Modal
+        visible={modalVisivel}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setModalVisivel(false)}
+      >
+        <View style={styles.overlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Ionicons name="notifications" size={22} color="#FFFFFF" />
+                <Text style={styles.modalTitle}>Lembrete de Cobranças</Text>
+              </View>
+              <TouchableOpacity onPress={() => setModalVisivel(false)}>
+                <Ionicons name="close" size={24} color="#FFFFFF" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.modalBody} contentContainerStyle={{ paddingBottom: 12 }}>
+              {parcelasHoje.length > 0 && (
+                <View style={styles.secao}>
+                  <View style={styles.secaoHeader}>
+                    <Text style={styles.secaoTituloHoje}>
+                      Vencendo Hoje ({parcelasHoje.length})
+                    </Text>
+                    <Text style={styles.secaoTotalHoje}>{formatarMoeda(totalHoje)}</Text>
+                  </View>
+
+                  {parcelasHoje.map((p) => (
+                    <View key={p.id} style={styles.itemCard}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.clienteNome}>{p.clienteNome}</Text>
+                        <Text style={styles.parcelaInfo}>
+                          {p.codigoPedido} • Parcela {p.numeroParcela}/{p.totalParcelas}
+                        </Text>
+                        <Text style={styles.valorHoje}>{formatarMoeda(p.valor)}</Text>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.btnBaixa}
+                        onPress={() => marcarParcelaComoPaga(p.id)}
+                      >
+                        <Ionicons name="checkmark-circle-outline" size={16} color="#FFFFFF" />
+                        <Text style={styles.btnBaixaText}>Receber</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              {parcelasAtrasadas.length > 0 && (
+                <View style={[styles.secao, { marginTop: parcelasHoje.length > 0 ? 12 : 0 }]}>
+                  <View style={styles.secaoHeader}>
+                    <Text style={styles.secaoTituloAtraso}>
+                      Em Atraso ({parcelasAtrasadas.length})
+                    </Text>
+                    <Text style={styles.secaoTotalAtraso}>{formatarMoeda(totalAtrasado)}</Text>
+                  </View>
+
+                  {parcelasAtrasadas.map((p) => (
+                    <View key={p.id} style={[styles.itemCard, styles.itemCardAtraso]}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.clienteNome}>{p.clienteNome}</Text>
+                        <Text style={styles.parcelaInfo}>
+                          Venceu em {formatarDataBR(p.vencimentoISO)} • {p.numeroParcela}/{p.totalParcelas}
+                        </Text>
+                        <Text style={styles.valorAtraso}>{formatarMoeda(p.valor)}</Text>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.btnBaixa}
+                        onPress={() => marcarParcelaComoPaga(p.id)}
+                      >
+                        <Ionicons name="checkmark-circle-outline" size={16} color="#FFFFFF" />
+                        <Text style={styles.btnBaixaText}>Receber</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              {parcelasHoje.length === 0 && parcelasAtrasadas.length === 0 && (
+                <Text style={{ textAlign: 'center', color: '#555', paddingVertical: 20 }}>
+                  Nenhuma parcela pendente para hoje!
+                </Text>
+              )}
+            </ScrollView>
+
+            <View style={styles.modalFooter}>
+              <TouchableOpacity
+                style={styles.btnSecundario}
+                onPress={() => {
+                  setModalVisivel(false);
+                  if (navigationRef.isReady()) {
+                    navigationRef.navigate('Pedidos');
+                  }
+                }}
+              >
+                <Text style={styles.btnSecundarioText}>Ver na Agenda</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.btnPrimario}
+                onPress={() => setModalVisivel(false)}
+              >
+                <Text style={styles.btnPrimarioText}>Fechar</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </>
   );
 }
 
 export default function App() {
+  const navigationRef = useNavigationContainerRef();
   const [fontsLoaded] = useFonts({
     ...Ionicons.font,
   });
@@ -142,10 +308,159 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <StoreProvider>
-        <NavigationContainer>
-          <MainTabs />
+        <NavigationContainer ref={navigationRef}>
+          <MainTabs navigationRef={navigationRef} />
         </NavigationContainer>
       </StoreProvider>
     </SafeAreaProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 440,
+    maxHeight: '82%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    overflow: 'hidden',
+    elevation: 10,
+  },
+  modalHeader: {
+    backgroundColor: BRAND_GREEN,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  modalTitle: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  modalBody: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+  },
+  secao: {
+    marginBottom: 8,
+  },
+  secaoHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  secaoTituloHoje: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: BRAND_GREEN,
+  },
+  secaoTotalHoje: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: BRAND_GREEN,
+  },
+  secaoTituloAtraso: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#C62828',
+  },
+  secaoTotalAtraso: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#C62828',
+  },
+  itemCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F4F8F4',
+    borderWidth: 1,
+    borderColor: '#D5E5D6',
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 8,
+    gap: 10,
+  },
+  itemCardAtraso: {
+    backgroundColor: '#FFF5F5',
+    borderColor: '#F5C6CB',
+  },
+  clienteNome: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#222222',
+  },
+  parcelaInfo: {
+    fontSize: 12,
+    color: '#555555',
+    marginTop: 2,
+  },
+  valorHoje: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: BRAND_GREEN,
+    marginTop: 3,
+  },
+  valorAtraso: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#C62828',
+    marginTop: 3,
+  },
+  btnBaixa: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: BRAND_GREEN,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    gap: 4,
+  },
+  btnBaixaText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  modalFooter: {
+    flexDirection: 'row',
+    gap: 10,
+    padding: 14,
+    borderTopWidth: 1,
+    borderTopColor: '#EEEEEE',
+    backgroundColor: '#FAFAFA',
+  },
+  btnSecundario: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: BRAND_GREEN,
+    alignItems: 'center',
+  },
+  btnSecundarioText: {
+    color: BRAND_GREEN,
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  btnPrimario: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 10,
+    backgroundColor: BRAND_GREEN,
+    alignItems: 'center',
+  },
+  btnPrimarioText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 14,
+  },
+});
