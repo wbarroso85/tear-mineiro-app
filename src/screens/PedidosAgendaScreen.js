@@ -29,7 +29,7 @@ function getFirstDayOfMonthBR() {
 }
 
 export default function PedidosAgendaScreen() {
-  const { pedidos, parcelas, marcarParcelaComoPaga } = useStore();
+  const { pedidos, parcelas, marcarParcelaComoPaga, deletePedido } = useStore();
   const [abaAtiva, setAbaAtiva] = useState('AGENDA');
 
   const [dataInicioBR, setDataInicioBR] = useState(getFirstDayOfMonthBR());
@@ -61,6 +61,30 @@ export default function PedidosAgendaScreen() {
       {
         text: 'Confirmar Pagamento',
         onPress: () => marcarParcelaComoPaga(parcela.id),
+      },
+    ]);
+  };
+
+  const confirmarExclusaoPedido = (pedido) => {
+    const msg = `Excluir o pedido ${pedido.codigo} de ${pedido.clienteNome} (${formatCurrency(
+      pedido.total
+    )})?
+
+Os itens serão devolvidos ao estoque e as parcelas vinculadas serão removidas.`;
+
+    if (Platform.OS === 'web') {
+      if (window.confirm(msg)) {
+        deletePedido(pedido.id, true);
+      }
+      return;
+    }
+
+    Alert.alert('Excluir Pedido', msg, [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Excluir Pedido',
+        style: 'destructive',
+        onPress: () => deletePedido(pedido.id, true),
       },
     ]);
   };
@@ -146,7 +170,8 @@ export default function PedidosAgendaScreen() {
         ].join(';');
       });
 
-      const csvConteudo = '\uFEFF' + [cabecalho, ...linhas].join('\n');
+      const csvConteudo = '﻿' + [cabecalho, ...linhas].join('
+');
       const nomeArquivo = `relatorio_vendas_${filtroAplicado.inicioISO}_a_${filtroAplicado.fimISO}.csv`;
 
       if (Platform.OS === 'web') {
@@ -239,7 +264,15 @@ export default function PedidosAgendaScreen() {
     <View style={styles.card}>
       <View style={styles.rowBetween}>
         <Text style={styles.pedidoCodigo}>{item.codigo}</Text>
-        <Text style={styles.subInfo}>{formatDateBR(item.dataISO)}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <Text style={styles.subInfo}>{formatDateBR(item.dataISO)}</Text>
+          <TouchableOpacity
+            style={styles.btnDeleteIcon}
+            onPress={() => confirmarExclusaoPedido(item)}
+          >
+            <Ionicons name="trash-outline" size={17} color="#D90429" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <Text style={styles.clienteNome}>{item.clienteNome}</Text>
@@ -464,6 +497,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 4,
+  },
+  btnDeleteIcon: {
+    backgroundColor: '#FEE2E2',
+    padding: 5,
+    borderRadius: 8,
   },
   vencimentoText: { fontWeight: 'bold', fontSize: 14, color: '#1F2937' },
   pedidoCodigo: { fontWeight: 'bold', fontSize: 14, color: '#1E5631' },

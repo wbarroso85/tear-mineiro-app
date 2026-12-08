@@ -16,7 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useStore } from '../context/StoreContext';
 
 export default function ClientesScreen({ navigation }) {
-  const { clientes, addCliente } = useStore();
+  const { clientes, pedidos, addCliente, deleteCliente } = useStore();
   const [busca, setBusca] = useState('');
   const [modalVisible, setModalVisible] = useState(false);
   const [nome, setNome] = useState('');
@@ -27,7 +27,7 @@ export default function ClientesScreen({ navigation }) {
     (c) =>
       c.nome.toLowerCase().includes(busca.toLowerCase()) ||
       c.telefone.includes(busca) ||
-      c.codigo.toLowerCase().includes(busca.toLowerCase()) ||
+      (c.codigo && c.codigo.toLowerCase().includes(busca.toLowerCase())) ||
       (c.observacao && c.observacao.toLowerCase().includes(busca.toLowerCase()))
   );
 
@@ -58,6 +58,34 @@ export default function ClientesScreen({ navigation }) {
     setModalVisible(false);
   };
 
+  const confirmarExclusaoCliente = (cliente) => {
+    const pedidosDoCliente = pedidos.filter((p) => p.clienteId === cliente.id);
+    const avisoPedidos =
+      pedidosDoCliente.length > 0
+        ? `
+
+Atenção: este cliente possui ${pedidosDoCliente.length} pedido(s) no histórico.`
+        : '';
+
+    const msg = `Deseja excluir o cliente ${cliente.nome}?${avisoPedidos}`;
+
+    if (Platform.OS === 'web') {
+      if (window.confirm(msg)) {
+        deleteCliente(cliente.id);
+      }
+      return;
+    }
+
+    Alert.alert('Excluir Cliente', msg, [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Excluir',
+        style: 'destructive',
+        onPress: () => deleteCliente(cliente.id),
+      },
+    ]);
+  };
+
   const renderItem = ({ item }) => (
     <TouchableOpacity
       style={styles.card}
@@ -74,13 +102,22 @@ export default function ClientesScreen({ navigation }) {
         ) : null}
       </View>
 
-      <TouchableOpacity
-        style={styles.btnWhatsapp}
-        onPress={() => abrirWhatsApp(item.telefone, item.nome)}
-      >
-        <Ionicons name="logo-whatsapp" size={22} color="#FFF" />
-        <Text style={styles.btnWhatsappText}>WhatsApp</Text>
-      </TouchableOpacity>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <TouchableOpacity
+          style={styles.btnWhatsapp}
+          onPress={() => abrirWhatsApp(item.telefone, item.nome)}
+        >
+          <Ionicons name="logo-whatsapp" size={20} color="#FFF" />
+          <Text style={styles.btnWhatsappText}>WhatsApp</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.btnDeleteIcon}
+          onPress={() => confirmarExclusaoCliente(item)}
+        >
+          <Ionicons name="trash-outline" size={19} color="#D90429" />
+        </TouchableOpacity>
+      </View>
     </TouchableOpacity>
   );
 
@@ -206,12 +243,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#25D366',
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: 8,
-    gap: 6,
+    gap: 5,
   },
-  btnWhatsappText: { color: '#FFF', fontWeight: 'bold', fontSize: 13 },
+  btnWhatsappText: { color: '#FFF', fontWeight: 'bold', fontSize: 12 },
+  btnDeleteIcon: {
+    backgroundColor: '#FEE2E2',
+    padding: 8,
+    borderRadius: 8,
+  },
   emptyText: { textAlign: 'center', color: '#6B7280', marginTop: 40, fontSize: 15 },
   fab: {
     position: 'absolute',

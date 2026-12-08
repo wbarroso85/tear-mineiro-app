@@ -21,8 +21,9 @@ export function StoreProvider({ children }) {
     quantidade: Number(row.quantidade) || 0,
   });
 
-  const mapClienteFromDB = (row) => ({
+  const mapClienteFromDB = (row, idx = 0) => ({
     id: row.id,
+    codigo: row.codigo || `CLI-${String(idx + 1).padStart(3, '0')}`,
     nome: row.nome,
     telefone: row.telefone,
     observacao: row.observacao || '',
@@ -69,7 +70,7 @@ export function StoreProvider({ children }) {
       if (resParc.error) throw resParc.error;
 
       setProdutos((resProd.data || []).map(mapProdutoFromDB));
-      setClientes((resCli.data || []).map(mapClienteFromDB));
+      setClientes((resCli.data || []).map((r, i) => mapClienteFromDB(r, i)));
       setPedidos((resPed.data || []).map(mapPedidoFromDB));
       setParcelas((resParc.data || []).map(mapParcelaFromDB));
     } catch (error) {
@@ -108,19 +109,32 @@ export function StoreProvider({ children }) {
     return `TM${String(maiorNumero + 1).padStart(3, '0')}`;
   };
 
+  const parseValorBR = (val) => {
+    if (typeof val === 'number') return val;
+    if (!val) return 0;
+    const limpo = String(val).replace(/\./g, '').replace(',', '.');
+    return parseFloat(limpo) || 0;
+  };
+
   const addProduto = async (novoProduto) => {
     const id = String(Date.now());
     const codigo = novoProduto.codigo?.trim()
       ? novoProduto.codigo.trim().toUpperCase()
       : gerarProximoCodigoProduto();
 
+    const custoNum = parseValorBR(novoProduto.valorCusto);
+    const vendaInformada = parseValorBR(novoProduto.valorVenda);
+    const vendaCalculada = vendaInformada > 0
+      ? vendaInformada
+      : Number((custoNum * 2.2).toFixed(2));
+
     const registroDB = {
       id,
       codigo,
       nome: novoProduto.nome.trim(),
       medidas_cor: (novoProduto.medidasCor || '').trim(),
-      valor_custo: Number(novoProduto.valorCusto) || 0,
-      valor_venda: Number(novoProduto.valorVenda) || 0,
+      valor_custo: custoNum,
+      valor_venda: vendaCalculada,
       quantidade: parseInt(novoProduto.quantidade, 10) || 0,
     };
 
@@ -136,12 +150,18 @@ export function StoreProvider({ children }) {
   };
 
   const updateProduto = async (produtoAtualizado) => {
+    const custoNum = parseValorBR(produtoAtualizado.valorCusto);
+    const vendaInformada = parseValorBR(produtoAtualizado.valorVenda);
+    const vendaFinal = vendaInformada > 0
+      ? vendaInformada
+      : Number((custoNum * 2.2).toFixed(2));
+
     const registroDB = {
       codigo: produtoAtualizado.codigo,
       nome: produtoAtualizado.nome,
       medidas_cor: produtoAtualizado.medidasCor || '',
-      valor_custo: Number(produtoAtualizado.valorCusto) || 0,
-      valor_venda: Number(produtoAtualizado.valorVenda) || 0,
+      valor_custo: custoNum,
+      valor_venda: vendaFinal,
       quantidade: parseInt(produtoAtualizado.quantidade, 10) || 0,
     };
 
@@ -156,7 +176,28 @@ export function StoreProvider({ children }) {
     }
 
     setProdutos((prev) =>
-      prev.map((p) => (p.id === produtoAtualizado.id ? { ...p, ...produtoAtualizado } : p))
+      prev.map((p) =>
+        p.id === produtoAtualizado.id
+          ? { ...p, ...produtoAtualizado, valorCusto: custoNum, valorVenda: vendaFinal }
+          : p
+      )
+    );
+  };
+
+  const updateEstoqueQuantidade = async (id, novaQuantidade) => {
+    const qtdFinal = Math.max(0, parseInt(novaQuantidade, 10) || 0);
+    const { error } = await supabase
+      .from('produtos')
+      .update({ quantidade: qtdFinal })
+      .eq('id', id);
+
+    if (error) {
+      Alert.alert('Erro ao atualizar estoque', error.message);
+      return;
+    }
+
+    setProdutos((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, quantidade: qtdFinal } : p))
     );
   };
 
@@ -184,7 +225,7 @@ export function StoreProvider({ children }) {
       throw error;
     }
 
-    const cliLocal = mapClienteFromDB(registroDB);
+    const cliLocal = mapClienteFromDB(registroDB, clientes.length);
     setClientes((prev) => [...prev, cliLocal]);
     return cliLocal;
   };
@@ -209,6 +250,57 @@ export function StoreProvider({ children }) {
     setClientes((prev) =>
       prev.map((c) => (c.id === clienteAtualizado.id ? { ...c, ...clienteAtualizado } : c))
     );
+  };
+
+  const deleteCliente = async (id) => {
+    const { error } = await supabase.from('clientes').delete().eq('id', id);
+    if (error) {
+      Alert.alert('Erro ao excluir cliente', error.message);
+      throw error;
+    }
+    setClientes((prev) => prev.filter((c) => c.id !== id));
+  };
+
+  const deletePedido = async (pedidoId, devolverEstoque = true) => {
+    const pedidoAlvo = pedidos.find((p) => p.id === pedidoId);
+
+    // 1. Devolver itens ao estoque (opcional, padrão true)
+    if (devolverEstoque && pedidoAlvo && Array.isArray(pedidoAlvo.itens)) {
+      for (const item of pedidoAlvo.itens) {
+        const prodAtual = produtos.find((p) => p.id === item.produtoId);
+        if (prodAtual) {
+          const novaQtd = prodAtual.quantidade + (Number(item.quantidade) || 0);
+          await supabase
+            .from('produtos')
+            .update({ quantidade: novaQtd })
+            .eq('id', item.produtoId);
+        }
+      }
+    }
+
+    // 2. Excluir parcelas vinculadas a este pedido
+    const { error: errParc } = await supabase
+      .from('parcelas')
+      .delete()
+      .eq('pedido_id', pedidoId);
+
+    if (errParc) {
+      Alert.alert('Erro ao excluir parcelas do pedido', errParc.message);
+      throw errParc;
+    }
+
+    // 3. Excluir o pedido
+    const { error: errPed } = await supabase
+      .from('pedidos')
+      .delete()
+      .eq('id', pedidoId);
+
+    if (errPed) {
+      Alert.alert('Erro ao excluir pedido', errPed.message);
+      throw errPed;
+    }
+
+    await carregarDados();
   };
 
   const registrarVenda = async ({
@@ -258,7 +350,6 @@ export function StoreProvider({ children }) {
       throw errPedido;
     }
 
-    // Baixa de estoque de cada item vendido
     for (const item of itensCarrinho) {
       const prodAtual = produtos.find((p) => p.id === item.produtoId);
       if (prodAtual) {
@@ -270,7 +361,6 @@ export function StoreProvider({ children }) {
       }
     }
 
-    // Criação de parcelas se for crediário
     const novasParcelasDB = [];
     if (isParcelado) {
       const qtdParc = Math.max(1, parseInt(numParcelas, 10) || 1);
@@ -361,9 +451,12 @@ export function StoreProvider({ children }) {
         gerarProximoCodigoProduto,
         addProduto,
         updateProduto,
+        updateEstoqueQuantidade,
         deleteProduto,
         addCliente,
         updateCliente,
+        deleteCliente,
+        deletePedido,
         registrarVenda,
         marcarParcelaComoPaga,
       }}

@@ -16,7 +16,7 @@ import { useStore } from '../context/StoreContext';
 import { formatCurrency } from '../utils/formatters';
 
 export default function EstoqueScreen() {
-  const { produtos, addProduto, updateEstoqueQuantidade } = useStore();
+  const { produtos, addProduto, updateEstoqueQuantidade, deleteProduto } = useStore();
   const [busca, setBusca] = useState('');
   const [modalVisible, setModalVisible] = useState(false);
 
@@ -32,15 +32,21 @@ export default function EstoqueScreen() {
       p.medidasCor.toLowerCase().includes(busca.toLowerCase())
   );
 
-  const custoNumerico = parseFloat(valorCusto.replace(',', '.')) || 0;
-  const vendaPreview = custoNumerico * 2.2;
+  const custoNumerico = parseFloat(valorCusto.replace(/\./g, '').replace(',', '.')) || 0;
+  const vendaPreview = Number((custoNumerico * 2.2).toFixed(2));
 
   const handleSalvar = async () => {
     if (!nome.trim() || !medidasCor.trim() || !valorCusto.trim()) {
       Alert.alert('Campos obrigatórios', 'Preencha modelo/item, medidas/cor e valor de custo.');
       return;
     }
-    await addProduto({ nome, medidasCor, quantidade, valorCusto });
+    await addProduto({
+      nome,
+      medidasCor,
+      quantidade,
+      valorCusto: custoNumerico,
+      valorVenda: vendaPreview,
+    });
     setNome('');
     setMedidasCor('');
     setQuantidade('');
@@ -48,8 +54,24 @@ export default function EstoqueScreen() {
     setModalVisible(false);
   };
 
+  const confirmarExclusaoItem = (item) => {
+    const msg = `Deseja excluir permanentemente o item ${item.codigo} - ${item.nome}?`;
+    if (Platform.OS === 'web') {
+      if (window.confirm(msg)) {
+        deleteProduto(item.id);
+      }
+      return;
+    }
+    Alert.alert('Excluir Item', msg, [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Excluir', style: 'destructive', onPress: () => deleteProduto(item.id) },
+    ]);
+  };
+
   const renderItem = ({ item }) => {
     const semEstoque = item.quantidade === 0;
+    const valorVendaExibido =
+      item.valorVenda > 0 ? item.valorVenda : Number((item.valorCusto * 2.2).toFixed(2));
 
     return (
       <View style={[styles.card, semEstoque && styles.cardZero]}>
@@ -57,14 +79,24 @@ export default function EstoqueScreen() {
           <View style={styles.badgeCodigo}>
             <Text style={styles.badgeCodigoText}>{item.codigo}</Text>
           </View>
-          {semEstoque ? (
-            <View style={styles.badgeAlerta}>
-              <Ionicons name="warning" size={14} color="#FFF" />
-              <Text style={styles.badgeAlertaText}>ESTOQUE ZERADO</Text>
-            </View>
-          ) : (
-            <Text style={styles.qtdText}>Qtd: {item.quantidade} un.</Text>
-          )}
+
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            {semEstoque ? (
+              <View style={styles.badgeAlerta}>
+                <Ionicons name="warning" size={14} color="#FFF" />
+                <Text style={styles.badgeAlertaText}>ESTOQUE ZERADO</Text>
+              </View>
+            ) : (
+              <Text style={styles.qtdText}>Qtd: {item.quantidade} un.</Text>
+            )}
+
+            <TouchableOpacity
+              style={styles.btnDeleteIcon}
+              onPress={() => confirmarExclusaoItem(item)}
+            >
+              <Ionicons name="trash-outline" size={18} color="#D90429" />
+            </TouchableOpacity>
+          </View>
         </View>
 
         <Text style={styles.produtoNome}>{item.nome}</Text>
@@ -78,7 +110,7 @@ export default function EstoqueScreen() {
           <View style={styles.dividerVertical} />
           <View>
             <Text style={styles.labelValor}>Venda (+120%)</Text>
-            <Text style={styles.valorVenda}>{formatCurrency(item.valorVenda)}</Text>
+            <Text style={styles.valorVenda}>{formatCurrency(valorVendaExibido)}</Text>
           </View>
           <TouchableOpacity
             style={styles.btnReposicao}
@@ -247,6 +279,11 @@ const styles = StyleSheet.create({
   },
   badgeAlertaText: { color: '#FFF', fontWeight: 'bold', fontSize: 11 },
   qtdText: { fontWeight: 'bold', color: '#1E5631', fontSize: 14 },
+  btnDeleteIcon: {
+    backgroundColor: '#FEE2E2',
+    padding: 6,
+    borderRadius: 8,
+  },
   produtoNome: { fontSize: 16, fontWeight: 'bold', color: '#1F2937' },
   produtoDetalhes: { fontSize: 13, color: '#6B7280', marginBottom: 10 },
   valoresRow: {
