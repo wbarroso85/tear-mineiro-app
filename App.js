@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+﻿import React, { useEffect } from 'react';
 import { Platform, View, ActivityIndicator, Text } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -32,8 +32,8 @@ function MainTabs() {
   const { loading } = useStore();
 
   const isWeb = Platform.OS === 'web';
-  const bottomPadding = isWeb ? 10 : Math.max(insets.bottom, 8);
-  const tabBarHeight = isWeb ? 68 : 60 + bottomPadding;
+  const bottomPadding = isWeb ? 22 : Math.max(insets.bottom, 8);
+  const tabBarHeight = isWeb ? 84 : 60 + bottomPadding;
 
   if (loading) {
     return (
