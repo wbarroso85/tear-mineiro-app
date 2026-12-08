@@ -32,8 +32,8 @@ function MainTabs() {
   const { loading } = useStore();
 
   const isWeb = Platform.OS === 'web';
-  const bottomPadding = isWeb ? 22 : Math.max(insets.bottom, 8);
-  const tabBarHeight = isWeb ? 84 : 60 + bottomPadding;
+  const bottomPadding = isWeb ? 38 : Math.max(insets.bottom, 8);
+  const tabBarHeight = isWeb ? 102 : 60 + bottomPadding;
 
   if (loading) {
     return (
