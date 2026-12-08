@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+﻿import React, { useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -170,8 +170,7 @@ Os itens serão devolvidos ao estoque e as parcelas vinculadas serão removidas.
         ].join(';');
       });
 
-      const csvConteudo = '﻿' + [cabecalho, ...linhas].join('
-');
+      const csvConteudo = '\uFEFF' + [cabecalho, ...linhas].join('\n');
       const nomeArquivo = `relatorio_vendas_${filtroAplicado.inicioISO}_a_${filtroAplicado.fimISO}.csv`;
 
       if (Platform.OS === 'web') {
@@ -615,3 +614,4 @@ const styles = StyleSheet.create({
   },
   formaValor: { fontWeight: 'bold', color: '#1F2937', fontSize: 13 },
 });
+
