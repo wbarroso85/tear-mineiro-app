@@ -2,18 +2,30 @@ import React, { useEffect } from 'react';
 import { Platform, View, ActivityIndicator, Text } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from 'expo-font';
 
 import { StoreProvider, useStore } from './src/context/StoreContext';
-import NovaCompraScreen from './src/screens/NovaCompraScreen';
-import PedidosScreen from './src/screens/PedidosScreen';
+import PdvScreen from './src/screens/PdvScreen';
+import PedidosAgendaScreen from './src/screens/PedidosAgendaScreen';
 import ClientesScreen from './src/screens/ClientesScreen';
+import ClienteDetalhesScreen from './src/screens/ClienteDetalhesScreen';
 import EstoqueScreen from './src/screens/EstoqueScreen';
 
 const Tab = createBottomTabNavigator();
+const Stack = createNativeStackNavigator();
 const BRAND_GREEN = '#346339';
+
+function ClientesStack() {
+  return (
+    <Stack.Navigator screenOptions={{ headerShown: false }}>
+      <Stack.Screen name="ClientesLista" component={ClientesScreen} />
+      <Stack.Screen name="ClienteDetalhes" component={ClienteDetalhesScreen} />
+    </Stack.Navigator>
+  );
+}
 
 function MainTabs() {
   const insets = useSafeAreaInsets();
@@ -75,9 +87,9 @@ function MainTabs() {
         },
       })}
     >
-      <Tab.Screen name="Nova Compra" component={NovaCompraScreen} />
-      <Tab.Screen name="Pedidos" component={PedidosScreen} />
-      <Tab.Screen name="Clientes" component={ClientesScreen} />
+      <Tab.Screen name="Nova Compra" component={PdvScreen} />
+      <Tab.Screen name="Pedidos" component={PedidosAgendaScreen} />
+      <Tab.Screen name="Clientes" component={ClientesStack} />
       <Tab.Screen name="Estoque" component={EstoqueScreen} />
     </Tab.Navigator>
   );
