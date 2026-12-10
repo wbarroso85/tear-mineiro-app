@@ -5,6 +5,7 @@ import {
   ActivityIndicator,
   Text,
   TextInput,
+  Image,
   Modal,
   TouchableOpacity,
   ScrollView,
@@ -30,6 +31,7 @@ import EstoqueScreen from './src/screens/EstoqueScreen';
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
 const BRAND_GREEN = '#346339';
+const LOGO_SOURCE = require('./assets/icon.png');
 
 function getHojeLocalISO() {
   const d = new Date();
@@ -89,9 +91,7 @@ function LoginScreen() {
       style={styles.loginContainer}
     >
       <View style={styles.loginCard}>
-        <View style={styles.loginIconCircle}>
-          <Ionicons name="lock-closed" size={32} color="#FFFFFF" />
-        </View>
+        <Image source={LOGO_SOURCE} style={styles.loginLogo} resizeMode="contain" />
         <Text style={styles.loginBrand}>Tear Mineiro</Text>
         <Text style={styles.loginSub}>Acesso restrito ao sistema de vendas</Text>
 
@@ -206,8 +206,9 @@ function MainTabs({ navigationRef }) {
   if (loading) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F5F7F5' }}>
-        <ActivityIndicator size="large" color={BRAND_GREEN} />
-        <Text style={{ marginTop: 12, color: BRAND_GREEN, fontWeight: '600' }}>
+        <Image source={LOGO_SOURCE} style={styles.splashLogo} resizeMode="contain" />
+        <ActivityIndicator size="large" color={BRAND_GREEN} style={{ marginTop: 14 }} />
+        <Text style={{ marginTop: 10, color: BRAND_GREEN, fontWeight: '700', fontSize: 15 }}>
           Carregando Tear Mineiro...
         </Text>
       </View>
@@ -217,8 +218,8 @@ function MainTabs({ navigationRef }) {
   return (
     <View style={{ flex: 1, backgroundColor: '#F4F6F5' }}>
       <View style={[styles.topBar, { paddingTop: Math.max(insets.top, 10) }]}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Ionicons name="leaf" size={20} color="#FFFFFF" />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <Image source={LOGO_SOURCE} style={styles.topBarLogo} resizeMode="cover" />
           <Text style={styles.topBarTitle}>Tear Mineiro</Text>
         </View>
         <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
@@ -447,7 +448,8 @@ export default function App() {
   if ((!fontsLoaded && Platform.OS !== 'web') || verificandoSessao) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F5F7F5' }}>
-        <ActivityIndicator size="large" color={BRAND_GREEN} />
+        <Image source={LOGO_SOURCE} style={styles.splashLogo} resizeMode="contain" />
+        <ActivityIndicator size="large" color={BRAND_GREEN} style={{ marginTop: 14 }} />
       </View>
     );
   }
@@ -483,15 +485,17 @@ const styles = StyleSheet.create({
     padding: 24,
     elevation: 6,
   },
-  loginIconCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: BRAND_GREEN,
-    justifyContent: 'center',
-    alignItems: 'center',
+  loginLogo: {
+    width: 84,
+    height: 84,
+    borderRadius: 18,
     alignSelf: 'center',
     marginBottom: 12,
+  },
+  splashLogo: {
+    width: 96,
+    height: 96,
+    borderRadius: 20,
   },
   loginBrand: {
     fontSize: 22,
@@ -576,6 +580,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+  },
+  topBarLogo: {
+    width: 30,
+    height: 30,
+    borderRadius: 7,
+    backgroundColor: '#FFFFFF',
   },
   topBarTitle: {
     color: '#FFFFFF',
