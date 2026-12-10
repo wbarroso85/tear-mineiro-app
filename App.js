@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+﻿import React, { useEffect, useState, useRef } from 'react';
 import {
   Platform,
   View,
@@ -31,7 +31,7 @@ import EstoqueScreen from './src/screens/EstoqueScreen';
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
 const BRAND_GREEN = '#346339';
-const LOGO_SOURCE = require('./assets/icon.png');
+const LOGO_SOURCE = require('./assets/logo.png');
 
 function getHojeLocalISO() {
   const d = new Date();
@@ -79,7 +79,7 @@ function LoginScreen() {
         setErroMsg('E-mail ou senha incorretos.');
       }
     } catch (e) {
-      setErroMsg('Erro de conexão ao tentar entrar.');
+      setErroMsg('Erro de conexÃ£o ao tentar entrar.');
     } finally {
       setEntrando(false);
     }
@@ -285,7 +285,7 @@ function MainTabs({ navigationRef }) {
             <View style={styles.modalHeader}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Ionicons name="notifications" size={22} color="#FFFFFF" />
-                <Text style={styles.modalTitle}>Lembrete de Cobranças</Text>
+                <Text style={styles.modalTitle}>Lembrete de CobranÃ§as</Text>
               </View>
               <TouchableOpacity onPress={() => setModalVisivel(false)}>
                 <Ionicons name="close" size={24} color="#FFFFFF" />
@@ -307,7 +307,7 @@ function MainTabs({ navigationRef }) {
                       <View style={{ flex: 1 }}>
                         <Text style={styles.clienteNome}>{p.clienteNome}</Text>
                         <Text style={styles.parcelaInfo}>
-                          {p.codigoPedido} • Parcela {p.numeroParcela}/{p.totalParcelas}
+                          {p.codigoPedido} â€¢ Parcela {p.numeroParcela}/{p.totalParcelas}
                         </Text>
                         <Text style={styles.valorHoje}>{formatarMoeda(p.valor)}</Text>
                       </View>
@@ -337,7 +337,7 @@ function MainTabs({ navigationRef }) {
                       <View style={{ flex: 1 }}>
                         <Text style={styles.clienteNome}>{p.clienteNome}</Text>
                         <Text style={styles.parcelaInfo}>
-                          Venceu em {formatarDataBR(p.vencimentoISO)} • {p.numeroParcela}/{p.totalParcelas}
+                          Venceu em {formatarDataBR(p.vencimentoISO)} â€¢ {p.numeroParcela}/{p.totalParcelas}
                         </Text>
                         <Text style={styles.valorAtraso}>{formatarMoeda(p.valor)}</Text>
                       </View>
