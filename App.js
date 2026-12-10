@@ -4,10 +4,13 @@ import {
   View,
   ActivityIndicator,
   Text,
+  TextInput,
   Modal,
   TouchableOpacity,
   ScrollView,
+  KeyboardAvoidingView,
   StyleSheet,
+  Alert,
 } from 'react-native';
 import { NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -16,6 +19,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from 'expo-font';
 
+import { supabase } from './src/services/supabase';
 import { StoreProvider, useStore } from './src/context/StoreContext';
 import PdvScreen from './src/screens/PdvScreen';
 import PedidosAgendaScreen from './src/screens/PedidosAgendaScreen';
@@ -46,6 +50,104 @@ function formatarMoeda(valor) {
     style: 'currency',
     currency: 'BRL',
   });
+}
+
+function LoginScreen() {
+  const [email, setEmail] = useState('');
+  const [senha, setSenha] = useState('');
+  const [mostrarSenha, setMostrarSenha] = useState(false);
+  const [entrando, setEntrando] = useState(false);
+  const [erroMsg, setErroMsg] = useState('');
+
+  const handleLogin = async () => {
+    setErroMsg('');
+    if (!email.trim() || !senha) {
+      setErroMsg('Informe o e-mail e a senha de acesso.');
+      return;
+    }
+
+    setEntrando(true);
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim().toLowerCase(),
+        password: senha,
+      });
+
+      if (error) {
+        setErroMsg('E-mail ou senha incorretos.');
+      }
+    } catch (e) {
+      setErroMsg('Erro de conexão ao tentar entrar.');
+    } finally {
+      setEntrando(false);
+    }
+  };
+
+  return (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      style={styles.loginContainer}
+    >
+      <View style={styles.loginCard}>
+        <View style={styles.loginIconCircle}>
+          <Ionicons name="lock-closed" size={32} color="#FFFFFF" />
+        </View>
+        <Text style={styles.loginBrand}>Tear Mineiro</Text>
+        <Text style={styles.loginSub}>Acesso restrito ao sistema de vendas</Text>
+
+        {erroMsg ? (
+          <View style={styles.loginErrorBox}>
+            <Ionicons name="alert-circle" size={18} color="#C62828" />
+            <Text style={styles.loginErrorText}>{erroMsg}</Text>
+          </View>
+        ) : null}
+
+        <Text style={styles.loginLabel}>E-mail</Text>
+        <TextInput
+          style={styles.loginInput}
+          placeholder="seuemail@exemplo.com"
+          autoCapitalize="none"
+          keyboardType="email-address"
+          value={email}
+          onChangeText={setEmail}
+        />
+
+        <Text style={styles.loginLabel}>Senha</Text>
+        <View style={styles.senhaRow}>
+          <TextInput
+            style={styles.senhaInput}
+            placeholder="Digite sua senha"
+            secureTextEntry={!mostrarSenha}
+            value={senha}
+            onChangeText={setSenha}
+            onSubmitEditing={handleLogin}
+          />
+          <TouchableOpacity
+            style={styles.eyeBtn}
+            onPress={() => setMostrarSenha(!mostrarSenha)}
+          >
+            <Ionicons
+              name={mostrarSenha ? 'eye-off-outline' : 'eye-outline'}
+              size={22}
+              color="#555"
+            />
+          </TouchableOpacity>
+        </View>
+
+        <TouchableOpacity
+          style={[styles.loginBtn, entrando && { opacity: 0.7 }]}
+          onPress={handleLogin}
+          disabled={entrando}
+        >
+          {entrando ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={styles.loginBtnText}>Entrar no Sistema</Text>
+          )}
+        </TouchableOpacity>
+      </View>
+    </KeyboardAvoidingView>
+  );
 }
 
 function ClientesStack() {
@@ -88,6 +190,19 @@ function MainTabs({ navigationRef }) {
   const totalHoje = parcelasHoje.reduce((acc, p) => acc + p.valor, 0);
   const totalAtrasado = parcelasAtrasadas.reduce((acc, p) => acc + p.valor, 0);
 
+  const handleLogout = async () => {
+    if (Platform.OS === 'web') {
+      if (window.confirm('Deseja sair da conta do Tear Mineiro?')) {
+        await supabase.auth.signOut();
+      }
+      return;
+    }
+    Alert.alert('Sair', 'Deseja sair da conta do Tear Mineiro?', [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Sair', style: 'destructive', onPress: () => supabase.auth.signOut() },
+    ]);
+  };
+
   if (loading) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F5F7F5' }}>
@@ -100,7 +215,18 @@ function MainTabs({ navigationRef }) {
   }
 
   return (
-    <>
+    <View style={{ flex: 1, backgroundColor: '#F4F6F5' }}>
+      <View style={[styles.topBar, { paddingTop: Math.max(insets.top, 10) }]}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Ionicons name="leaf" size={20} color="#FFFFFF" />
+          <Text style={styles.topBarTitle}>Tear Mineiro</Text>
+        </View>
+        <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
+          <Ionicons name="log-out-outline" size={18} color="#FFFFFF" />
+          <Text style={styles.logoutText}>Sair</Text>
+        </TouchableOpacity>
+      </View>
+
       <Tab.Navigator
         screenOptions={({ route }) => ({
           headerShown: false,
@@ -256,15 +382,32 @@ function MainTabs({ navigationRef }) {
           </View>
         </View>
       </Modal>
-    </>
+    </View>
   );
 }
 
 export default function App() {
   const navigationRef = useNavigationContainerRef();
+  const [session, setSession] = useState(null);
+  const [verificandoSessao, setVerificandoSessao] = useState(true);
   const [fontsLoaded] = useFonts({
     ...Ionicons.font,
   });
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session: sessaoAtual } }) => {
+      setSession(sessaoAtual);
+      setVerificandoSessao(false);
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, novaSessao) => {
+      setSession(novaSessao);
+    });
+
+    return () => {
+      listener?.subscription?.unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
@@ -301,22 +444,158 @@ export default function App() {
     }
   }, []);
 
-  if (!fontsLoaded && Platform.OS !== 'web') {
-    return null;
+  if ((!fontsLoaded && Platform.OS !== 'web') || verificandoSessao) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F5F7F5' }}>
+        <ActivityIndicator size="large" color={BRAND_GREEN} />
+      </View>
+    );
   }
 
   return (
     <SafeAreaProvider>
-      <StoreProvider>
-        <NavigationContainer ref={navigationRef}>
-          <MainTabs navigationRef={navigationRef} />
-        </NavigationContainer>
-      </StoreProvider>
+      {!session ? (
+        <LoginScreen />
+      ) : (
+        <StoreProvider>
+          <NavigationContainer ref={navigationRef}>
+            <MainTabs navigationRef={navigationRef} />
+          </NavigationContainer>
+        </StoreProvider>
+      )}
     </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
+  loginContainer: {
+    flex: 1,
+    backgroundColor: '#EEF3EE',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  loginCard: {
+    width: '100%',
+    maxWidth: 400,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 24,
+    elevation: 6,
+  },
+  loginIconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: BRAND_GREEN,
+    justifyContent: 'center',
+    alignItems: 'center',
+    alignSelf: 'center',
+    marginBottom: 12,
+  },
+  loginBrand: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: BRAND_GREEN,
+    textAlign: 'center',
+  },
+  loginSub: {
+    fontSize: 13,
+    color: '#666666',
+    textAlign: 'center',
+    marginBottom: 20,
+    marginTop: 2,
+  },
+  loginErrorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFEBEE',
+    borderColor: '#EF9A9A',
+    borderWidth: 1,
+    padding: 10,
+    borderRadius: 8,
+    marginBottom: 14,
+    gap: 8,
+  },
+  loginErrorText: {
+    color: '#C62828',
+    fontSize: 13,
+    fontWeight: '600',
+    flex: 1,
+  },
+  loginLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#333333',
+    marginBottom: 5,
+  },
+  loginInput: {
+    borderWidth: 1,
+    borderColor: '#CCCCCC',
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    height: 46,
+    fontSize: 15,
+    marginBottom: 14,
+    backgroundColor: '#FAFAFA',
+  },
+  senhaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#CCCCCC',
+    borderRadius: 10,
+    backgroundColor: '#FAFAFA',
+    marginBottom: 20,
+  },
+  senhaInput: {
+    flex: 1,
+    paddingHorizontal: 14,
+    height: 46,
+    fontSize: 15,
+  },
+  eyeBtn: {
+    paddingHorizontal: 12,
+  },
+  loginBtn: {
+    backgroundColor: BRAND_GREEN,
+    height: 48,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loginBtnText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  topBar: {
+    backgroundColor: BRAND_GREEN,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  topBarTitle: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  logoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    gap: 4,
+  },
+  logoutText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
   overlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.55)',
