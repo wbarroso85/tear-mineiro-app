@@ -19,6 +19,9 @@ export function StoreProvider({ children }) {
     valorCusto: Number(row.valor_custo) || 0,
     valorVenda: Number(row.valor_venda) || 0,
     quantidade: Number(row.quantidade) || 0,
+    imagemUrl: row.imagem_url || '',
+    descricao: row.descricao || '',
+    ativoCatalogo: row.ativo_catalogo !== false,
   });
 
   const mapClienteFromDB = (row, idx = 0) => ({
@@ -136,6 +139,9 @@ export function StoreProvider({ children }) {
       valor_custo: custoNum,
       valor_venda: vendaCalculada,
       quantidade: parseInt(novoProduto.quantidade, 10) || 0,
+      imagem_url: (novoProduto.imagemUrl || '').trim() || null,
+      descricao: (novoProduto.descricao || '').trim() || null,
+      ativo_catalogo: novoProduto.ativoCatalogo !== false,
     };
 
     const { error } = await supabase.from('produtos').insert([registroDB]);
@@ -163,6 +169,9 @@ export function StoreProvider({ children }) {
       valor_custo: custoNum,
       valor_venda: vendaFinal,
       quantidade: parseInt(produtoAtualizado.quantidade, 10) || 0,
+      imagem_url: produtoAtualizado.imagemUrl || null,
+      descricao: produtoAtualizado.descricao || null,
+      ativo_catalogo: produtoAtualizado.ativoCatalogo !== false,
     };
 
     const { error } = await supabase
@@ -202,11 +211,25 @@ export function StoreProvider({ children }) {
   };
 
   const deleteProduto = async (id) => {
+    const produtoAlvo = produtos.find((p) => p.id === id);
+
     const { error } = await supabase.from('produtos').delete().eq('id', id);
     if (error) {
       Alert.alert('Erro ao excluir item', error.message);
       throw error;
     }
+
+    if (produtoAlvo?.imagemUrl) {
+      try {
+        const partes = produtoAlvo.imagemUrl.split('/storage/v1/object/public/produtos/');
+        if (partes.length === 2 && partes[1]) {
+          await supabase.storage.from('produtos').remove([partes[1]]);
+        }
+      } catch (errStorage) {
+        console.warn('Aviso: não foi possível remover imagem do Storage:', errStorage);
+      }
+    }
+
     setProdutos((prev) => prev.filter((p) => p.id !== id));
   };
 
@@ -264,7 +287,6 @@ export function StoreProvider({ children }) {
   const deletePedido = async (pedidoId, devolverEstoque = true) => {
     const pedidoAlvo = pedidos.find((p) => p.id === pedidoId);
 
-    // 1. Devolver itens ao estoque (opcional, padrão true)
     if (devolverEstoque && pedidoAlvo && Array.isArray(pedidoAlvo.itens)) {
       for (const item of pedidoAlvo.itens) {
         const prodAtual = produtos.find((p) => p.id === item.produtoId);
@@ -278,7 +300,6 @@ export function StoreProvider({ children }) {
       }
     }
 
-    // 2. Excluir parcelas vinculadas a este pedido
     const { error: errParc } = await supabase
       .from('parcelas')
       .delete()
@@ -289,7 +310,6 @@ export function StoreProvider({ children }) {
       throw errParc;
     }
 
-    // 3. Excluir o pedido
     const { error: errPed } = await supabase
       .from('pedidos')
       .delete()
