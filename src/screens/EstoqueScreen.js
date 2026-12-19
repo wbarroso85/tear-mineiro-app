@@ -61,6 +61,16 @@ const comprimirImagemWeb = (file, maxWidth = 800, quality = 0.75) => {
   });
 };
 
+const parseMoeda = (valor) => {
+  const texto = String(valor || '').trim();
+  if (!texto) return 0;
+  // Aceita tanto "120,50" quanto "1.200,50" ou "120.50"
+  const normalizado = texto.includes(',')
+    ? texto.replace(/\./g, '').replace(',', '.')
+    : texto;
+  return parseFloat(normalizado) || 0;
+};
+
 export default function EstoqueScreen() {
   const { produtos, addProduto, updateEstoqueQuantidade, deleteProduto } = useStore();
   const [busca, setBusca] = useState('');
@@ -70,6 +80,7 @@ export default function EstoqueScreen() {
   const [medidasCor, setMedidasCor] = useState('');
   const [quantidade, setQuantidade] = useState('');
   const [valorCusto, setValorCusto] = useState('');
+  const [valorVenda, setValorVenda] = useState('');
   const [descricao, setDescricao] = useState('');
   const [ativoCatalogo, setAtivoCatalogo] = useState(true);
 
@@ -85,14 +96,19 @@ export default function EstoqueScreen() {
       p.medidasCor.toLowerCase().includes(busca.toLowerCase())
   );
 
-  const custoNumerico = parseFloat(valorCusto.replace(/\./g, '').replace(',', '.')) || 0;
-  const vendaPreview = Number((custoNumerico * 2.2).toFixed(2));
+  const custoNumerico = parseMoeda(valorCusto);
+  const vendaNumerico = parseMoeda(valorVenda);
+  const lucroPreview = Number((vendaNumerico - custoNumerico).toFixed(2));
+  const margemPreview =
+    custoNumerico > 0 ? Math.round(((vendaNumerico - custoNumerico) / custoNumerico) * 100) : 0;
+  const temPrejuizo = custoNumerico > 0 && vendaNumerico > 0 && vendaNumerico < custoNumerico;
 
   const limparFormulario = () => {
     setNome('');
     setMedidasCor('');
     setQuantidade('');
     setValorCusto('');
+    setValorVenda('');
     setDescricao('');
     setAtivoCatalogo(true);
     setFotoBlob(null);
@@ -131,8 +147,16 @@ export default function EstoqueScreen() {
   };
 
   const handleSalvar = async () => {
-    if (!nome.trim() || !medidasCor.trim() || !valorCusto.trim()) {
-      Alert.alert('Campos obrigatórios', 'Preencha modelo/item, medidas/cor e valor de custo.');
+    if (!nome.trim() || !medidasCor.trim() || !valorCusto.trim() || !valorVenda.trim()) {
+      Alert.alert(
+        'Campos obrigatórios',
+        'Preencha modelo/item, medidas/cor, valor de custo e valor de venda.'
+      );
+      return;
+    }
+
+    if (vendaNumerico <= 0) {
+      Alert.alert('Valor inválido', 'Informe um valor de venda maior que zero.');
       return;
     }
 
@@ -149,7 +173,7 @@ export default function EstoqueScreen() {
         medidasCor,
         quantidade,
         valorCusto: custoNumerico,
-        valorVenda: vendaPreview,
+        valorVenda: vendaNumerico,
         descricao,
         ativoCatalogo,
         imagemUrl,
@@ -181,8 +205,11 @@ export default function EstoqueScreen() {
 
   const renderItem = ({ item }) => {
     const semEstoque = item.quantidade === 0;
-    const valorVendaExibido =
-      item.valorVenda > 0 ? item.valorVenda : Number((item.valorCusto * 2.2).toFixed(2));
+    const valorVendaExibido = item.valorVenda > 0 ? item.valorVenda : 0;
+    const margemItem =
+      item.valorCusto > 0 && valorVendaExibido > 0
+        ? Math.round(((valorVendaExibido - item.valorCusto) / item.valorCusto) * 100)
+        : null;
 
     return (
       <View style={[styles.card, semEstoque && styles.cardZero]}>
@@ -232,7 +259,9 @@ export default function EstoqueScreen() {
           </View>
           <View style={styles.dividerVertical} />
           <View>
-            <Text style={styles.labelValor}>Venda (+120%)</Text>
+            <Text style={styles.labelValor}>
+              {margemItem !== null ? `Venda (${margemItem >= 0 ? '+' : ''}${margemItem}%)` : 'Venda'}
+            </Text>
             <Text style={styles.valorVenda}>{formatCurrency(valorVendaExibido)}</Text>
           </View>
           <TouchableOpacity
@@ -342,18 +371,17 @@ export default function EstoqueScreen() {
                 onChangeText={setDescricao}
               />
 
+              <Text style={styles.inputLabel}>Qtd. Inicial</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="0"
+                keyboardType="numeric"
+                value={quantidade}
+                onChangeText={setQuantidade}
+              />
+
               <View style={styles.rowInputs}>
                 <View style={{ flex: 1, marginRight: 8 }}>
-                  <Text style={styles.inputLabel}>Qtd. Inicial</Text>
-                  <TextInput
-                    style={styles.input}
-                    placeholder="0"
-                    keyboardType="numeric"
-                    value={quantidade}
-                    onChangeText={setQuantidade}
-                  />
-                </View>
-                <View style={{ flex: 1, marginLeft: 8 }}>
                   <Text style={styles.inputLabel}>Valor de Custo (R$) *</Text>
                   <TextInput
                     style={styles.input}
@@ -363,7 +391,29 @@ export default function EstoqueScreen() {
                     onChangeText={setValorCusto}
                   />
                 </View>
+                <View style={{ flex: 1, marginLeft: 8 }}>
+                  <Text style={styles.inputLabel}>Valor de Venda (R$) *</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="0,00"
+                    keyboardType="decimal-pad"
+                    value={valorVenda}
+                    onChangeText={setValorVenda}
+                  />
+                </View>
               </View>
+
+              {custoNumerico > 0 && vendaNumerico > 0 && (
+                <View style={[styles.previewBox, temPrejuizo && styles.previewBoxAlerta]}>
+                  <Text style={[styles.previewLabel, temPrejuizo && styles.previewTextAlerta]}>
+                    {temPrejuizo ? 'Atenção (abaixo do custo):' : 'Lucro estimado:'}
+                  </Text>
+                  <Text style={[styles.previewValue, temPrejuizo && styles.previewTextAlerta]}>
+                    {formatCurrency(lucroPreview)} ({margemPreview >= 0 ? '+' : ''}
+                    {margemPreview}%)
+                  </Text>
+                </View>
+              )}
 
               <View style={styles.switchRow}>
                 <Text style={styles.switchLabel}>Exibir no catálogo online</Text>
@@ -373,11 +423,6 @@ export default function EstoqueScreen() {
                   trackColor={{ false: '#D1D5DB', true: '#A7F3D0' }}
                   thumbColor={ativoCatalogo ? '#1E5631' : '#9CA3AF'}
                 />
-              </View>
-
-              <View style={styles.previewBox}>
-                <Text style={styles.previewLabel}>Preço Final Calculado (+120%):</Text>
-                <Text style={styles.previewValue}>{formatCurrency(vendaPreview)}</Text>
               </View>
 
               <View style={styles.modalButtons}>
@@ -601,8 +646,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 16,
   },
+  previewBoxAlerta: {
+    backgroundColor: '#FEE2E2',
+  },
   previewLabel: { fontSize: 13, color: '#1E5631', fontWeight: '600' },
-  previewValue: { fontSize: 18, fontWeight: 'bold', color: '#1E5631' },
+  previewValue: { fontSize: 15, fontWeight: 'bold', color: '#1E5631' },
+  previewTextAlerta: { color: '#D90429' },
   modalButtons: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },
   modalBtn: { paddingVertical: 12, paddingHorizontal: 18, borderRadius: 8 },
   btnCancelar: { backgroundColor: '#E5E7EB' },
