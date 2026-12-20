@@ -1,4 +1,4 @@
-﻿import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -9,11 +9,15 @@ import {
   StyleSheet,
   Alert,
   Platform,
+  Image,
+  Modal,
+  ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { useStore } from '../context/StoreContext';
+import { supabase } from '../services/supabase';
 import {
   formatCurrency,
   formatDateBR,
@@ -28,8 +32,55 @@ function getFirstDayOfMonthBR() {
   return `01/${mes}/${ano}`;
 }
 
+const comprimirImagemWeb = (file, maxWidth = 1000, quality = 0.78) => {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const img = new window.Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let { width, height } = img;
+
+        if (width > maxWidth || height > maxWidth) {
+          if (width > height) {
+            height = Math.round((height * maxWidth) / width);
+            width = maxWidth;
+          } else {
+            width = Math.round((width * maxWidth) / height);
+            height = maxWidth;
+          }
+        }
+
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+
+        canvas.toBlob(
+          (blob) => {
+            if (blob) resolve(blob);
+            else reject(new Error('Falha ao comprimir imagem'));
+          },
+          'image/jpeg',
+          quality
+        );
+      };
+      img.onerror = reject;
+      img.src = event.target.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+};
+
 export default function PedidosAgendaScreen() {
-  const { pedidos, parcelas, marcarParcelaComoPaga, deletePedido } = useStore();
+  const {
+    pedidos,
+    parcelas,
+    marcarParcelaComoPaga,
+    deletePedido,
+    updatePedidoFotoEntrega,
+  } = useStore();
   const [abaAtiva, setAbaAtiva] = useState('AGENDA');
 
   const [dataInicioBR, setDataInicioBR] = useState(getFirstDayOfMonthBR());
@@ -39,10 +90,59 @@ export default function PedidosAgendaScreen() {
     fimISO: parseDateBRToISO(getTodayBR()),
   });
 
+  const [enviandoFotoId, setEnviandoFotoId] = useState(null);
+  const [fotoModalUrl, setFotoModalUrl] = useState('');
+  const [fotoModalTitulo, setFotoModalTitulo] = useState('');
+  const pedidoAlvoFotoRef = useRef(null);
+  const cameraInputRef = useRef(null);
+  const galeriaInputRef = useRef(null);
+
   const parcelasOrdenadas = [...parcelas].sort((a, b) => {
     if (a.paga !== b.paga) return a.paga ? 1 : -1;
     return a.vencimentoISO.localeCompare(b.vencimentoISO);
   });
+
+  const abrirCameraPedido = (pedido) => {
+    pedidoAlvoFotoRef.current = pedido;
+    cameraInputRef.current?.click();
+  };
+
+  const abrirGaleriaPedido = (pedido) => {
+    pedidoAlvoFotoRef.current = pedido;
+    galeriaInputRef.current?.click();
+  };
+
+  const handleFotoEntregaSelecionada = async (event) => {
+    const file = event?.target?.files?.[0];
+    const pedidoAlvo = pedidoAlvoFotoRef.current;
+    if (!file || !pedidoAlvo) return;
+
+    try {
+      setEnviandoFotoId(pedidoAlvo.id);
+      const blobComprimido = await comprimirImagemWeb(file, 1000, 0.78);
+      const fileName = `entrega-${pedidoAlvo.codigo}-${Date.now()}.jpg`;
+
+      const { error: uploadError } = await supabase.storage
+        .from('produtos')
+        .upload(fileName, blobComprimido, {
+          contentType: 'image/jpeg',
+          cacheControl: '3600',
+          upsert: false,
+        });
+
+      if (uploadError) throw uploadError;
+
+      const { data } = supabase.storage.from('produtos').getPublicUrl(fileName);
+      await updatePedidoFotoEntrega(pedidoAlvo.id, data.publicUrl);
+    } catch (err) {
+      console.error(err);
+      Alert.alert('Erro na foto', err.message || 'Não foi possível enviar a foto de entrega.');
+    } finally {
+      setEnviandoFotoId(null);
+      pedidoAlvoFotoRef.current = null;
+      if (event?.target) event.target.value = '';
+    }
+  };
 
   const confirmarPagamento = (parcela) => {
     const mensagem = `Marcar parcela ${parcela.numeroParcela}/${parcela.totalParcelas} de ${parcela.clienteNome} (${formatCurrency(
@@ -68,9 +168,7 @@ export default function PedidosAgendaScreen() {
   const confirmarExclusaoPedido = (pedido) => {
     const msg = `Excluir o pedido ${pedido.codigo} de ${pedido.clienteNome} (${formatCurrency(
       pedido.total
-    )})?
-
-Os itens serão devolvidos ao estoque e as parcelas vinculadas serão removidas.`;
+    )})?\n\nOs itens serão devolvidos ao estoque e as parcelas vinculadas serão removidas.`;
 
     if (Platform.OS === 'web') {
       if (window.confirm(msg)) {
@@ -259,52 +357,144 @@ Os itens serão devolvidos ao estoque e as parcelas vinculadas serão removidas.
     );
   };
 
-  const renderPedido = ({ item }) => (
-    <View style={styles.card}>
-      <View style={styles.rowBetween}>
-        <Text style={styles.pedidoCodigo}>{item.codigo}</Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <Text style={styles.subInfo}>{formatDateBR(item.dataISO)}</Text>
-          <TouchableOpacity
-            style={styles.btnDeleteIcon}
-            onPress={() => confirmarExclusaoPedido(item)}
+  const renderPedido = ({ item }) => {
+    const enviandoEstaFoto = enviandoFotoId === item.id;
+
+    return (
+      <View style={styles.card}>
+        <View style={styles.rowBetween}>
+          <Text style={styles.pedidoCodigo}>{item.codigo}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Text style={styles.subInfo}>{formatDateBR(item.dataISO)}</Text>
+            <TouchableOpacity
+              style={styles.btnDeleteIcon}
+              onPress={() => confirmarExclusaoPedido(item)}
+            >
+              <Ionicons name="trash-outline" size={17} color="#D90429" />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        <Text style={styles.clienteNome}>{item.clienteNome}</Text>
+
+        <View style={styles.itensList}>
+          {item.itens.map((prod, index) => (
+            <Text key={index} style={styles.itemLine}>
+              • {prod.quantidade}x {prod.nome} ({prod.medidasCor})
+            </Text>
+          ))}
+        </View>
+
+        {Platform.OS === 'web' && (
+          <View style={styles.fotoEntregaBox}>
+            {item.fotoEntregaUrl ? (
+              <TouchableOpacity
+                onPress={() => {
+                  setFotoModalUrl(item.fotoEntregaUrl);
+                  setFotoModalTitulo(`Comprovante • ${item.codigo} (${item.clienteNome})`);
+                }}
+              >
+                <Image
+                  source={{ uri: item.fotoEntregaUrl }}
+                  style={styles.fotoEntregaThumb}
+                  resizeMode="cover"
+                />
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.fotoEntregaPlaceholder}>
+                <Ionicons name="camera-outline" size={20} color="#6B7280" />
+              </View>
+            )}
+
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fotoEntregaLabel}>
+                {item.fotoEntregaUrl ? 'Prova de entrega anexada' : 'Foto de entrega (opcional)'}
+              </Text>
+              {enviandoEstaFoto ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                  <ActivityIndicator size="small" color="#1E5631" />
+                  <Text style={styles.subInfo}>Enviando foto...</Text>
+                </View>
+              ) : (
+                <View style={styles.fotoEntregaBtns}>
+                  <TouchableOpacity
+                    style={[styles.btnFotoMini, styles.btnFotoCamera]}
+                    onPress={() => abrirCameraPedido(item)}
+                  >
+                    <Ionicons name="camera-outline" size={14} color="#FFF" />
+                    <Text style={styles.btnFotoCameraText}>
+                      {item.fotoEntregaUrl ? 'Refazer' : 'Tirar Foto'}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.btnFotoMini}
+                    onPress={() => abrirGaleriaPedido(item)}
+                  >
+                    <Ionicons name="image-outline" size={14} color="#1E5631" />
+                    <Text style={styles.btnFotoMiniText}>Galeria</Text>
+                  </TouchableOpacity>
+
+                  {item.fotoEntregaUrl ? (
+                    <TouchableOpacity
+                      style={styles.btnFotoMini}
+                      onPress={() => {
+                        setFotoModalUrl(item.fotoEntregaUrl);
+                        setFotoModalTitulo(`Comprovante • ${item.codigo} (${item.clienteNome})`);
+                      }}
+                    >
+                      <Ionicons name="expand-outline" size={14} color="#1E5631" />
+                      <Text style={styles.btnFotoMiniText}>Ver</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              )}
+            </View>
+          </View>
+        )}
+
+        <View style={styles.footerRow}>
+          <View>
+            <Text style={styles.subInfo}>{item.formaPagamento}</Text>
+            <Text style={styles.valorParcela}>{formatCurrency(item.total)}</Text>
+          </View>
+          <View
+            style={[
+              styles.badge,
+              item.statusPagamento === 'Parcelado (Em aberto)'
+                ? styles.badgeYellow
+                : styles.badgeGreen,
+            ]}
           >
-            <Ionicons name="trash-outline" size={17} color="#D90429" />
-          </TouchableOpacity>
+            <Text style={styles.badgeText}>{item.statusPagamento}</Text>
+          </View>
         </View>
       </View>
-
-      <Text style={styles.clienteNome}>{item.clienteNome}</Text>
-
-      <View style={styles.itensList}>
-        {item.itens.map((prod, index) => (
-          <Text key={index} style={styles.itemLine}>
-            • {prod.quantidade}x {prod.nome} ({prod.medidasCor})
-          </Text>
-        ))}
-      </View>
-
-      <View style={styles.footerRow}>
-        <View>
-          <Text style={styles.subInfo}>{item.formaPagamento}</Text>
-          <Text style={styles.valorParcela}>{formatCurrency(item.total)}</Text>
-        </View>
-        <View
-          style={[
-            styles.badge,
-            item.statusPagamento === 'Parcelado (Em aberto)'
-              ? styles.badgeYellow
-              : styles.badgeGreen,
-          ]}
-        >
-          <Text style={styles.badgeText}>{item.statusPagamento}</Text>
-        </View>
-      </View>
-    </View>
-  );
+    );
+  };
 
   return (
     <View style={styles.container}>
+      {Platform.OS === 'web' && (
+        <>
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            style={{ display: 'none' }}
+            onChange={handleFotoEntregaSelecionada}
+          />
+          <input
+            ref={galeriaInputRef}
+            type="file"
+            accept="image/*"
+            style={{ display: 'none' }}
+            onChange={handleFotoEntregaSelecionada}
+          />
+        </>
+      )}
+
       <View style={styles.tabSwitch}>
         <TouchableOpacity
           style={[styles.switchBtn, abaAtiva === 'AGENDA' && styles.switchBtnActive]}
@@ -458,6 +648,36 @@ Os itens serão devolvidos ao estoque e as parcelas vinculadas serão removidas.
           )}
         </ScrollView>
       )}
+
+      <Modal
+        visible={Boolean(fotoModalUrl)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setFotoModalUrl('')}
+      >
+        <View style={styles.fotoModalOverlay}>
+          <View style={styles.fotoModalCard}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.fotoModalTitle} numberOfLines={1}>
+                {fotoModalTitulo}
+              </Text>
+              <TouchableOpacity
+                style={styles.btnFecharModal}
+                onPress={() => setFotoModalUrl('')}
+              >
+                <Ionicons name="close" size={22} color="#1F2937" />
+              </TouchableOpacity>
+            </View>
+            {fotoModalUrl ? (
+              <Image
+                source={{ uri: fotoModalUrl }}
+                style={styles.fotoModalImg}
+                resizeMode="contain"
+              />
+            ) : null}
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -513,6 +733,64 @@ const styles = StyleSheet.create({
     marginVertical: 8,
   },
   itemLine: { fontSize: 13, color: '#374151', marginBottom: 2 },
+  fotoEntregaBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#F4F8F5',
+    borderWidth: 1,
+    borderColor: '#D1E7D8',
+    borderRadius: 10,
+    padding: 8,
+    marginBottom: 4,
+  },
+  fotoEntregaThumb: {
+    width: 54,
+    height: 54,
+    borderRadius: 8,
+    backgroundColor: '#E5E7EB',
+  },
+  fotoEntregaPlaceholder: {
+    width: 54,
+    height: 54,
+    borderRadius: 8,
+    backgroundColor: '#E5E7EB',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  fotoEntregaLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#1E5631',
+    marginBottom: 6,
+  },
+  fotoEntregaBtns: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  btnFotoMini: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#E8F3EE',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  btnFotoMiniText: {
+    fontSize: 11,
+    fontWeight: 'bold',
+    color: '#1E5631',
+  },
+  btnFotoCamera: {
+    backgroundColor: '#1E5631',
+  },
+  btnFotoCameraText: {
+    fontSize: 11,
+    fontWeight: 'bold',
+    color: '#FFF',
+  },
   footerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -613,5 +891,33 @@ const styles = StyleSheet.create({
     borderBottomColor: '#F3F4F6',
   },
   formaValor: { fontWeight: 'bold', color: '#1F2937', fontSize: 13 },
+  fotoModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.75)',
+    justifyContent: 'center',
+    padding: 16,
+  },
+  fotoModalCard: {
+    backgroundColor: '#FFF',
+    borderRadius: 14,
+    padding: 14,
+    maxHeight: '85%',
+  },
+  fotoModalTitle: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: 'bold',
+    color: '#1E5631',
+    marginRight: 8,
+  },
+  btnFecharModal: {
+    padding: 4,
+  },
+  fotoModalImg: {
+    width: '100%',
+    height: 380,
+    borderRadius: 10,
+    marginTop: 8,
+    backgroundColor: '#111827',
+  },
 });
-
