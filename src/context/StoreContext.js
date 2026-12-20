@@ -42,6 +42,7 @@ export function StoreProvider({ children }) {
     statusPagamento: row.status_pagamento,
     total: Number(row.total) || 0,
     itens: Array.isArray(row.itens) ? row.itens : [],
+    fotoEntregaUrl: row.foto_entrega_url || '',
   });
 
   const mapParcelaFromDB = (row) => ({
@@ -320,7 +321,38 @@ export function StoreProvider({ children }) {
       throw errPed;
     }
 
+    if (pedidoAlvo?.fotoEntregaUrl) {
+      try {
+        const partes = pedidoAlvo.fotoEntregaUrl.split('/storage/v1/object/public/produtos/');
+        if (partes.length === 2 && partes[1]) {
+          await supabase.storage.from('produtos').remove([partes[1]]);
+        }
+      } catch (errStorage) {
+        console.warn('Aviso: não foi possível remover foto de entrega do Storage:', errStorage);
+      }
+    }
+
     await carregarDados();
+  };
+
+  const updatePedidoFotoEntrega = async (pedidoId, fotoEntregaUrl) => {
+    const urlLimpa = (fotoEntregaUrl || '').trim() || null;
+
+    const { error } = await supabase
+      .from('pedidos')
+      .update({ foto_entrega_url: urlLimpa })
+      .eq('id', pedidoId);
+
+    if (error) {
+      Alert.alert('Erro ao salvar foto da entrega', error.message);
+      throw error;
+    }
+
+    setPedidos((prev) =>
+      prev.map((ped) =>
+        ped.id === pedidoId ? { ...ped, fotoEntregaUrl: urlLimpa || '' } : ped
+      )
+    );
   };
 
   const registrarVenda = async ({
@@ -329,6 +361,7 @@ export function StoreProvider({ children }) {
     formaPagamento,
     numParcelas,
     dataPrimeiraParcelaISO,
+    fotoEntregaUrl,
   }) => {
     const agora = new Date();
     const pedidoId = String(agora.getTime());
@@ -362,6 +395,7 @@ export function StoreProvider({ children }) {
       status_pagamento: statusPagamento,
       total: totalVenda,
       itens: itensResumo,
+      foto_entrega_url: (fotoEntregaUrl || '').trim() || null,
     };
 
     const { error: errPedido } = await supabase.from('pedidos').insert([pedidoDB]);
@@ -477,6 +511,7 @@ export function StoreProvider({ children }) {
         updateCliente,
         deleteCliente,
         deletePedido,
+        updatePedidoFotoEntrega,
         registrarVenda,
         marcarParcelaComoPaga,
       }}
