@@ -71,10 +71,17 @@ const parseMoeda = (valor) => {
   return parseFloat(normalizado) || 0;
 };
 
+const formatarNumeroParaInput = (valor) => {
+  const num = Number(valor);
+  if (!Number.isFinite(num) || num <= 0) return '';
+  return num.toFixed(2).replace('.', ',');
+};
+
 export default function EstoqueScreen() {
-  const { produtos, addProduto, updateEstoqueQuantidade, deleteProduto } = useStore();
+  const { produtos, addProduto, updateProduto, updateEstoqueQuantidade, deleteProduto } = useStore();
   const [busca, setBusca] = useState('');
   const [modalVisible, setModalVisible] = useState(false);
+  const [produtoEditando, setProdutoEditando] = useState(null);
 
   const [nome, setNome] = useState('');
   const [medidasCor, setMedidasCor] = useState('');
@@ -104,6 +111,7 @@ export default function EstoqueScreen() {
   const temPrejuizo = custoNumerico > 0 && vendaNumerico > 0 && vendaNumerico < custoNumerico;
 
   const limparFormulario = () => {
+    setProdutoEditando(null);
     setNome('');
     setMedidasCor('');
     setQuantidade('');
@@ -113,6 +121,25 @@ export default function EstoqueScreen() {
     setAtivoCatalogo(true);
     setFotoBlob(null);
     setFotoPreview('');
+  };
+
+  const abrirModalNovo = () => {
+    limparFormulario();
+    setModalVisible(true);
+  };
+
+  const abrirModalEditar = (item) => {
+    setProdutoEditando(item);
+    setNome(item.nome || '');
+    setMedidasCor(item.medidasCor || '');
+    setQuantidade(String(item.quantidade ?? 0));
+    setValorCusto(formatarNumeroParaInput(item.valorCusto));
+    setValorVenda(formatarNumeroParaInput(item.valorVenda));
+    setDescricao(item.descricao || '');
+    setAtivoCatalogo(item.ativoCatalogo !== false);
+    setFotoBlob(null);
+    setFotoPreview(item.imagemUrl || '');
+    setModalVisible(true);
   };
 
   const handleSelecionarFoto = async (event) => {
@@ -162,22 +189,37 @@ export default function EstoqueScreen() {
 
     try {
       setSalvando(true);
-      let imagemUrl = '';
+      let imagemUrl = produtoEditando ? produtoEditando.imagemUrl || '' : '';
 
       if (fotoBlob) {
         imagemUrl = await uploadFotoSupabase(fotoBlob);
       }
 
-      await addProduto({
-        nome,
-        medidasCor,
-        quantidade,
-        valorCusto: custoNumerico,
-        valorVenda: vendaNumerico,
-        descricao,
-        ativoCatalogo,
-        imagemUrl,
-      });
+      if (produtoEditando) {
+        await updateProduto({
+          id: produtoEditando.id,
+          codigo: produtoEditando.codigo,
+          nome: nome.trim(),
+          medidasCor: medidasCor.trim(),
+          quantidade: parseInt(quantidade, 10) || 0,
+          valorCusto: custoNumerico,
+          valorVenda: vendaNumerico,
+          descricao: descricao.trim(),
+          ativoCatalogo,
+          imagemUrl,
+        });
+      } else {
+        await addProduto({
+          nome,
+          medidasCor,
+          quantidade,
+          valorCusto: custoNumerico,
+          valorVenda: vendaNumerico,
+          descricao,
+          ativoCatalogo,
+          imagemUrl,
+        });
+      }
 
       limparFormulario();
       setModalVisible(false);
@@ -228,7 +270,7 @@ export default function EstoqueScreen() {
                 <Text style={styles.badgeCodigoText}>{item.codigo}</Text>
               </View>
 
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 {semEstoque ? (
                   <View style={styles.badgeAlerta}>
                     <Ionicons name="warning" size={12} color="#FFF" />
@@ -239,8 +281,17 @@ export default function EstoqueScreen() {
                 )}
 
                 <TouchableOpacity
+                  style={styles.btnEditIcon}
+                  onPress={() => abrirModalEditar(item)}
+                  accessibilityLabel="Editar item"
+                >
+                  <Ionicons name="create-outline" size={16} color="#1E5631" />
+                </TouchableOpacity>
+
+                <TouchableOpacity
                   style={styles.btnDeleteIcon}
                   onPress={() => confirmarExclusaoItem(item)}
+                  accessibilityLabel="Excluir item"
                 >
                   <Ionicons name="trash-outline" size={16} color="#D90429" />
                 </TouchableOpacity>
@@ -303,7 +354,7 @@ export default function EstoqueScreen() {
         }
       />
 
-      <TouchableOpacity style={styles.fab} onPress={() => setModalVisible(true)}>
+      <TouchableOpacity style={styles.fab} onPress={abrirModalNovo}>
         <Ionicons name="add" size={28} color="#FFF" />
         <Text style={styles.fabText}>Novo Item</Text>
       </TouchableOpacity>
@@ -315,7 +366,9 @@ export default function EstoqueScreen() {
         >
           <View style={styles.modalContent}>
             <ScrollView showsVerticalScrollIndicator={false}>
-              <Text style={styles.modalTitle}>Cadastrar Item</Text>
+              <Text style={styles.modalTitle}>
+                {produtoEditando ? `Editar Item (${produtoEditando.codigo})` : 'Cadastrar Item'}
+              </Text>
 
               {Platform.OS === 'web' && (
                 <View style={styles.fotoBox}>
@@ -371,7 +424,9 @@ export default function EstoqueScreen() {
                 onChangeText={setDescricao}
               />
 
-              <Text style={styles.inputLabel}>Qtd. Inicial</Text>
+              <Text style={styles.inputLabel}>
+                {produtoEditando ? 'Quantidade em Estoque' : 'Qtd. Inicial'}
+              </Text>
               <TextInput
                 style={styles.input}
                 placeholder="0"
@@ -444,7 +499,9 @@ export default function EstoqueScreen() {
                   {salvando ? (
                     <ActivityIndicator color="#FFF" size="small" />
                   ) : (
-                    <Text style={styles.btnSalvarText}>Salvar Item</Text>
+                    <Text style={styles.btnSalvarText}>
+                      {produtoEditando ? 'Salvar Alterações' : 'Salvar Item'}
+                    </Text>
                   )}
                 </TouchableOpacity>
               </View>
@@ -527,6 +584,11 @@ const styles = StyleSheet.create({
   },
   badgeAlertaText: { color: '#FFF', fontWeight: 'bold', fontSize: 10 },
   qtdText: { fontWeight: 'bold', color: '#1E5631', fontSize: 13 },
+  btnEditIcon: {
+    backgroundColor: '#E8F3EE',
+    padding: 5,
+    borderRadius: 7,
+  },
   btnDeleteIcon: {
     backgroundColor: '#FEE2E2',
     padding: 5,
@@ -656,6 +718,6 @@ const styles = StyleSheet.create({
   modalBtn: { paddingVertical: 12, paddingHorizontal: 18, borderRadius: 8 },
   btnCancelar: { backgroundColor: '#E5E7EB' },
   btnCancelarText: { color: '#374151', fontWeight: '600' },
-  btnSalvar: { backgroundColor: '#1E5631', minWidth: 110, alignItems: 'center' },
+  btnSalvar: { backgroundColor: '#1E5631', minWidth: 130, alignItems: 'center' },
   btnSalvarText: { color: '#FFF', fontWeight: 'bold' },
 });
