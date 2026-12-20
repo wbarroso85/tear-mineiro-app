@@ -95,6 +95,7 @@ export default function EstoqueScreen() {
   const [fotoPreview, setFotoPreview] = useState('');
   const [salvando, setSalvando] = useState(false);
   const fileInputRef = useRef(null);
+  const cameraInputRef = useRef(null);
 
   const produtosFiltrados = produtos.filter(
     (p) =>
@@ -154,6 +155,9 @@ export default function EstoqueScreen() {
     } catch (err) {
       Alert.alert('Erro na imagem', 'Não foi possível processar a foto selecionada.');
       console.error(err);
+    } finally {
+      // Permite selecionar/tirar a mesma foto novamente se necessário
+      if (event?.target) event.target.value = '';
     }
   };
 
@@ -373,6 +377,14 @@ export default function EstoqueScreen() {
               {Platform.OS === 'web' && (
                 <View style={styles.fotoBox}>
                   <input
+                    ref={cameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    style={{ display: 'none' }}
+                    onChange={handleSelecionarFoto}
+                  />
+                  <input
                     ref={fileInputRef}
                     type="file"
                     accept="image/*"
@@ -387,15 +399,24 @@ export default function EstoqueScreen() {
                       <Text style={styles.fotoPlaceholderText}>Foto comprimida (~80KB)</Text>
                     </View>
                   )}
-                  <TouchableOpacity
-                    style={styles.btnEscolherFoto}
-                    onPress={() => fileInputRef.current?.click()}
-                  >
-                    <Ionicons name="cloud-upload-outline" size={18} color="#1E5631" />
-                    <Text style={styles.btnEscolherFotoText}>
-                      {fotoPreview ? 'Trocar Foto' : 'Adicionar Foto'}
-                    </Text>
-                  </TouchableOpacity>
+                  <View style={styles.fotoButtonsRow}>
+                    <TouchableOpacity
+                      style={[styles.btnEscolherFoto, styles.btnTirarFoto]}
+                      onPress={() => cameraInputRef.current?.click()}
+                    >
+                      <Ionicons name="camera-outline" size={18} color="#FFF" />
+                      <Text style={styles.btnTirarFotoText}>Tirar Foto</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.btnEscolherFoto}
+                      onPress={() => fileInputRef.current?.click()}
+                    >
+                      <Ionicons name="cloud-upload-outline" size={18} color="#1E5631" />
+                      <Text style={styles.btnEscolherFotoText}>
+                        {fotoPreview ? 'Trocar (Galeria)' : 'Galeria'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
               )}
 
@@ -671,6 +692,13 @@ const styles = StyleSheet.create({
     color: '#4B5563',
     marginTop: 4,
   },
+  fotoButtonsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+  },
   btnEscolherFoto: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -681,6 +709,10 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   btnEscolherFotoText: { color: '#1E5631', fontWeight: 'bold', fontSize: 13 },
+  btnTirarFoto: {
+    backgroundColor: '#1E5631',
+  },
+  btnTirarFotoText: { color: '#FFF', fontWeight: 'bold', fontSize: 13 },
   inputLabel: { fontSize: 13, fontWeight: '600', color: '#374151', marginBottom: 4 },
   input: {
     borderWidth: 1,
