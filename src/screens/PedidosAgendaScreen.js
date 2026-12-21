@@ -94,6 +94,10 @@ export default function PedidosAgendaScreen() {
     updatePedidoFotoEntrega,
   } = useStore();
   const [abaAtiva, setAbaAtiva] = useState('AGENDA');
+  const [buscaParcelas, setBuscaParcelas] = useState('');
+  const [filtroStatusParcela, setFiltroStatusParcela] = useState('TODAS'); // TODAS | ATRASADAS | EM_DIA
+  const [buscaPedidos, setBuscaPedidos] = useState('');
+  const [filtroStatusPedido, setFiltroStatusPedido] = useState('TODOS'); // TODOS | EM_ABERTO | QUITADOS
 
   const [dataInicioBR, setDataInicioBR] = useState(getFirstDayOfMonthBR());
   const [dataFimBR, setDataFimBR] = useState(getTodayBR());
@@ -119,9 +123,56 @@ export default function PedidosAgendaScreen() {
   const [mostrarListaProdutos, setMostrarListaProdutos] = useState(false);
   const [salvandoEdicao, setSalvandoEdicao] = useState(false);
 
-  const parcelasEmAberto = parcelas
-    .filter((p) => !p.paga)
-    .sort((a, b) => a.vencimentoISO.localeCompare(b.vencimentoISO));
+  const parcelasEmAberto = useMemo(() => {
+    return parcelas
+      .filter((p) => !p.paga)
+      .sort((a, b) => a.vencimentoISO.localeCompare(b.vencimentoISO));
+  }, [parcelas]);
+
+  const parcelasFiltradas = useMemo(() => {
+    const termo = buscaParcelas.trim().toLowerCase();
+    const hojeISO = new Date().toISOString().split('T')[0];
+
+    return parcelasEmAberto.filter((p) => {
+      if (filtroStatusParcela === 'ATRASADAS' && p.vencimentoISO >= hojeISO) {
+        return false;
+      }
+      if (filtroStatusParcela === 'EM_DIA' && p.vencimentoISO < hojeISO) {
+        return false;
+      }
+      if (!termo) return true;
+      return (
+        (p.clienteNome || '').toLowerCase().includes(termo) ||
+        (p.codigoPedido || '').toLowerCase().includes(termo) ||
+        formatDateBR(p.vencimentoISO).includes(termo)
+      );
+    });
+  }, [parcelasEmAberto, buscaParcelas, filtroStatusParcela]);
+
+  const pedidosFiltrados = useMemo(() => {
+    const termo = buscaPedidos.trim().toLowerCase();
+
+    return pedidos.filter((p) => {
+      const emAberto = p.statusPagamento === 'Parcelado (Em aberto)';
+      if (filtroStatusPedido === 'EM_ABERTO' && !emAberto) {
+        return false;
+      }
+      if (filtroStatusPedido === 'QUITADOS' && emAberto) {
+        return false;
+      }
+      if (!termo) return true;
+      const itensTexto = Array.isArray(p.itens)
+        ? p.itens.map((i) => `${i.nome || ''} ${i.codigo || ''}`).join(' ').toLowerCase()
+        : '';
+      return (
+        (p.clienteNome || '').toLowerCase().includes(termo) ||
+        (p.codigo || '').toLowerCase().includes(termo) ||
+        (p.formaPagamento || '').toLowerCase().includes(termo) ||
+        formatDateBR(p.dataISO).includes(termo) ||
+        itensTexto.includes(termo)
+      );
+    });
+  }, [pedidos, buscaPedidos, filtroStatusPedido]);
 
   const abrirCameraPedido = (pedido) => {
     pedidoAlvoFotoRef.current = pedido;
@@ -821,25 +872,143 @@ export default function PedidosAgendaScreen() {
       </View>
 
       {abaAtiva === 'AGENDA' && (
-        <FlatList
-          data={parcelasEmAberto}
-          keyExtractor={(item) => item.id}
-          renderItem={renderParcela}
-          ListEmptyComponent={
-            <Text style={styles.emptyText}>Nenhuma parcela em aberto.</Text>
-          }
-        />
+        <View style={{ flex: 1 }}>
+          <View style={styles.searchContainer}>
+            <Ionicons name="search" size={18} color="#6B7280" />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Buscar parcela por cliente, código ou data..."
+              value={buscaParcelas}
+              onChangeText={setBuscaParcelas}
+            />
+            {buscaParcelas.length > 0 && (
+              <TouchableOpacity onPress={() => setBuscaParcelas('')}>
+                <Ionicons name="close-circle" size={18} color="#9CA3AF" />
+              </TouchableOpacity>
+            )}
+          </View>
+
+          <View style={styles.statusFilterRow}>
+            {[
+              { id: 'TODAS', label: `Todas (${parcelasEmAberto.length})` },
+              {
+                id: 'ATRASADAS',
+                label: `Atrasadas (${
+                  parcelasEmAberto.filter(
+                    (p) => p.vencimentoISO < new Date().toISOString().split('T')[0]
+                  ).length
+                })`,
+              },
+              {
+                id: 'EM_DIA',
+                label: `Em dia (${
+                  parcelasEmAberto.filter(
+                    (p) => p.vencimentoISO >= new Date().toISOString().split('T')[0]
+                  ).length
+                })`,
+              },
+            ].map((chip) => {
+              const ativo = filtroStatusParcela === chip.id;
+              return (
+                <TouchableOpacity
+                  key={chip.id}
+                  style={[styles.statusChip, ativo && styles.statusChipAtivo]}
+                  onPress={() => setFiltroStatusParcela(chip.id)}
+                >
+                  <Text
+                    style={[
+                      styles.statusChipText,
+                      ativo && styles.statusChipTextAtivo,
+                    ]}
+                  >
+                    {chip.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <FlatList
+            data={parcelasFiltradas}
+            keyExtractor={(item) => item.id}
+            renderItem={renderParcela}
+            ListEmptyComponent={
+              <Text style={styles.emptyText}>
+                {buscaParcelas.trim() || filtroStatusParcela !== 'TODAS'
+                  ? 'Nenhuma parcela encontrada com esse filtro.'
+                  : 'Nenhuma parcela em aberto.'}
+              </Text>
+            }
+          />
+        </View>
       )}
 
       {abaAtiva === 'PEDIDOS' && (
-        <FlatList
-          data={pedidos}
-          keyExtractor={(item) => item.id}
-          renderItem={renderPedido}
-          ListEmptyComponent={
-            <Text style={styles.emptyText}>Nenhum pedido finalizado ainda.</Text>
-          }
-        />
+        <View style={{ flex: 1 }}>
+          <View style={styles.searchContainer}>
+            <Ionicons name="search" size={18} color="#6B7280" />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Buscar pedido por cliente, código ou produto..."
+              value={buscaPedidos}
+              onChangeText={setBuscaPedidos}
+            />
+            {buscaPedidos.length > 0 && (
+              <TouchableOpacity onPress={() => setBuscaPedidos('')}>
+                <Ionicons name="close-circle" size={18} color="#9CA3AF" />
+              </TouchableOpacity>
+            )}
+          </View>
+
+          <View style={styles.statusFilterRow}>
+            {[
+              { id: 'TODOS', label: `Todos (${pedidos.length})` },
+              {
+                id: 'EM_ABERTO',
+                label: `Em aberto (${
+                  pedidos.filter((p) => p.statusPagamento === 'Parcelado (Em aberto)').length
+                })`,
+              },
+              {
+                id: 'QUITADOS',
+                label: `Pagos/Quitados (${
+                  pedidos.filter((p) => p.statusPagamento !== 'Parcelado (Em aberto)').length
+                })`,
+              },
+            ].map((chip) => {
+              const ativo = filtroStatusPedido === chip.id;
+              return (
+                <TouchableOpacity
+                  key={chip.id}
+                  style={[styles.statusChip, ativo && styles.statusChipAtivo]}
+                  onPress={() => setFiltroStatusPedido(chip.id)}
+                >
+                  <Text
+                    style={[
+                      styles.statusChipText,
+                      ativo && styles.statusChipTextAtivo,
+                    ]}
+                  >
+                    {chip.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <FlatList
+            data={pedidosFiltrados}
+            keyExtractor={(item) => item.id}
+            renderItem={renderPedido}
+            ListEmptyComponent={
+              <Text style={styles.emptyText}>
+                {buscaPedidos.trim() || filtroStatusPedido !== 'TODOS'
+                  ? 'Nenhum pedido encontrado com esse filtro.'
+                  : 'Nenhum pedido finalizado ainda.'}
+              </Text>
+            }
+          />
+        </View>
       )}
 
       {abaAtiva === 'RELATORIO' && (
@@ -1673,6 +1842,46 @@ const styles = StyleSheet.create({
   btnPagarMiniText: {
     fontSize: 11,
     fontWeight: 'bold',
+    color: '#FFF',
+  },
+  searchContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFF',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    height: 44,
+    marginBottom: 8,
+    elevation: 1,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  searchInput: {
+    flex: 1,
+    marginLeft: 8,
+    fontSize: 14,
+    color: '#1F2937',
+  },
+  statusFilterRow: {
+    flexDirection: 'row',
+    gap: 6,
+    marginBottom: 10,
+  },
+  statusChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: '#E5E7EB',
+  },
+  statusChipAtivo: {
+    backgroundColor: '#1E5631',
+  },
+  statusChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#374151',
+  },
+  statusChipTextAtivo: {
     color: '#FFF',
   },
 });
