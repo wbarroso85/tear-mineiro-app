@@ -16,9 +16,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useStore } from '../context/StoreContext';
 
 export default function ClientesScreen({ navigation }) {
-  const { clientes, pedidos, addCliente, deleteCliente } = useStore();
+  const { clientes, pedidos, addCliente, updateCliente, deleteCliente } = useStore();
   const [busca, setBusca] = useState('');
   const [modalVisible, setModalVisible] = useState(false);
+  const [clienteEmEdicao, setClienteEmEdicao] = useState(null);
   const [nome, setNome] = useState('');
   const [telefone, setTelefone] = useState('');
   const [observacao, setObservacao] = useState('');
@@ -46,25 +47,55 @@ export default function ClientesScreen({ navigation }) {
     );
   };
 
+  const abrirModalNovoCliente = () => {
+    setClienteEmEdicao(null);
+    setNome('');
+    setTelefone('');
+    setObservacao('');
+    setModalVisible(true);
+  };
+
+  const abrirModalEditarCliente = (cliente) => {
+    setClienteEmEdicao(cliente);
+    setNome(cliente.nome || '');
+    setTelefone(cliente.telefone || '');
+    setObservacao(cliente.observacao || '');
+    setModalVisible(true);
+  };
+
+  const fecharModal = () => {
+    setModalVisible(false);
+    setClienteEmEdicao(null);
+    setNome('');
+    setTelefone('');
+    setObservacao('');
+  };
+
   const handleSalvarCliente = async () => {
     if (!nome.trim() || !telefone.trim()) {
       Alert.alert('Campos obrigatórios', 'Informe o nome e o telefone do cliente.');
       return;
     }
-    await addCliente({ nome, telefone, observacao });
-    setNome('');
-    setTelefone('');
-    setObservacao('');
-    setModalVisible(false);
+
+    if (clienteEmEdicao) {
+      await updateCliente({
+        ...clienteEmEdicao,
+        nome: nome.trim(),
+        telefone: telefone.trim(),
+        observacao: observacao.trim(),
+      });
+    } else {
+      await addCliente({ nome, telefone, observacao });
+    }
+
+    fecharModal();
   };
 
   const confirmarExclusaoCliente = (cliente) => {
     const pedidosDoCliente = pedidos.filter((p) => p.clienteId === cliente.id);
     const avisoPedidos =
       pedidosDoCliente.length > 0
-        ? `
-
-Atenção: este cliente possui ${pedidosDoCliente.length} pedido(s) no histórico.`
+        ? `\n\nAtenção: este cliente possui ${pedidosDoCliente.length} pedido(s) no histórico.`
         : '';
 
     const msg = `Deseja excluir o cliente ${cliente.nome}?${avisoPedidos}`;
@@ -102,13 +133,20 @@ Atenção: este cliente possui ${pedidosDoCliente.length} pedido(s) no históric
         ) : null}
       </View>
 
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <TouchableOpacity
           style={styles.btnWhatsapp}
           onPress={() => abrirWhatsApp(item.telefone, item.nome)}
         >
-          <Ionicons name="logo-whatsapp" size={20} color="#FFF" />
+          <Ionicons name="logo-whatsapp" size={18} color="#FFF" />
           <Text style={styles.btnWhatsappText}>WhatsApp</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.btnEditIcon}
+          onPress={() => abrirModalEditarCliente(item)}
+        >
+          <Ionicons name="create-outline" size={19} color="#1E5631" />
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -143,7 +181,7 @@ Atenção: este cliente possui ${pedidosDoCliente.length} pedido(s) no históric
         }
       />
 
-      <TouchableOpacity style={styles.fab} onPress={() => setModalVisible(true)}>
+      <TouchableOpacity style={styles.fab} onPress={abrirModalNovoCliente}>
         <Ionicons name="person-add" size={22} color="#FFF" />
         <Text style={styles.fabText}>Novo Cliente</Text>
       </TouchableOpacity>
@@ -154,7 +192,9 @@ Atenção: este cliente possui ${pedidosDoCliente.length} pedido(s) no históric
           style={styles.modalOverlay}
         >
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Cadastro Rápido de Cliente</Text>
+            <Text style={styles.modalTitle}>
+              {clienteEmEdicao ? 'Editar Cliente' : 'Cadastro Rápido de Cliente'}
+            </Text>
 
             <Text style={styles.label}>Nome Completo *</Text>
             <TextInput
@@ -186,7 +226,7 @@ Atenção: este cliente possui ${pedidosDoCliente.length} pedido(s) no históric
             <View style={styles.modalButtons}>
               <TouchableOpacity
                 style={[styles.btn, styles.btnCancel]}
-                onPress={() => setModalVisible(false)}
+                onPress={fecharModal}
               >
                 <Text style={styles.btnCancelText}>Cancelar</Text>
               </TouchableOpacity>
@@ -194,7 +234,9 @@ Atenção: este cliente possui ${pedidosDoCliente.length} pedido(s) no históric
                 style={[styles.btn, styles.btnSave]}
                 onPress={handleSalvarCliente}
               >
-                <Text style={styles.btnSaveText}>Salvar Cliente</Text>
+                <Text style={styles.btnSaveText}>
+                  {clienteEmEdicao ? 'Salvar Alterações' : 'Salvar Cliente'}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -243,12 +285,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#25D366',
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 8,
     borderRadius: 8,
-    gap: 5,
+    gap: 4,
   },
   btnWhatsappText: { color: '#FFF', fontWeight: 'bold', fontSize: 12 },
+  btnEditIcon: {
+    backgroundColor: '#E8F3EE',
+    padding: 8,
+    borderRadius: 8,
+  },
   btnDeleteIcon: {
     backgroundColor: '#FEE2E2',
     padding: 8,
