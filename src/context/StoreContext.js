@@ -335,6 +335,142 @@ export function StoreProvider({ children }) {
     await carregarDados();
   };
 
+  const updatePedido = async ({
+    pedidoId,
+    itensAtualizados,
+    formaPagamento,
+    numParcelas,
+    dataPrimeiraParcelaISO,
+    recalcularParcelas = true,
+  }) => {
+    const pedidoAlvo = pedidos.find((p) => p.id === pedidoId);
+    if (!pedidoAlvo) {
+      throw new Error('Pedido não encontrado.');
+    }
+
+    const itensAntigos = Array.isArray(pedidoAlvo.itens) ? pedidoAlvo.itens : [];
+    const itensNovos = (itensAtualizados || []).map((i) => ({
+      produtoId: i.produtoId,
+      codigo: i.codigo,
+      nome: i.nome,
+      medidasCor: i.medidasCor || '',
+      quantidade: Math.max(1, parseInt(i.quantidade, 10) || 1),
+      valorUnitario: Number(i.valorUnitario) || 0,
+    }));
+
+    // Calcula diferença de estoque por produto (qtdNova - qtdAntiga)
+    const mapaAntigo = {};
+    for (const item of itensAntigos) {
+      if (!item.produtoId) continue;
+      mapaAntigo[item.produtoId] = (mapaAntigo[item.produtoId] || 0) + (Number(item.quantidade) || 0);
+    }
+
+    const mapaNovo = {};
+    for (const item of itensNovos) {
+      if (!item.produtoId) continue;
+      mapaNovo[item.produtoId] = (mapaNovo[item.produtoId] || 0) + (Number(item.quantidade) || 0);
+    }
+
+    const todosProdutoIds = new Set([...Object.keys(mapaAntigo), ...Object.keys(mapaNovo)]);
+    for (const prodId of todosProdutoIds) {
+      const delta = (mapaNovo[prodId] || 0) - (mapaAntigo[prodId] || 0);
+      if (delta === 0) continue;
+      const prodAtual = produtos.find((p) => p.id === prodId);
+      if (prodAtual) {
+        const novaQtdEstoque = Math.max(0, prodAtual.quantidade - delta);
+        const { error: errEst } = await supabase
+          .from('produtos')
+          .update({ quantidade: novaQtdEstoque })
+          .eq('id', prodId);
+        if (errEst) {
+          Alert.alert('Erro ao ajustar estoque', errEst.message);
+          throw errEst;
+        }
+      }
+    }
+
+    const novoTotal = Number(
+      itensNovos
+        .reduce((acc, item) => acc + item.valorUnitario * item.quantidade, 0)
+        .toFixed(2)
+    );
+
+    const formaFinal = formaPagamento || pedidoAlvo.formaPagamento;
+    const isParcelado = formaFinal === 'Parcelado/Crediário';
+    let novoStatus = isParcelado ? 'Parcelado (Em aberto)' : 'Pago';
+
+    if (isParcelado && !recalcularParcelas) {
+      const parcelasDoPedido = parcelas.filter((p) => p.pedidoId === pedidoId);
+      if (parcelasDoPedido.length > 0 && parcelasDoPedido.every((p) => p.paga)) {
+        novoStatus = 'Quitado';
+      }
+    }
+
+    const { error: errPed } = await supabase
+      .from('pedidos')
+      .update({
+        itens: itensNovos,
+        total: novoTotal,
+        forma_pagamento: formaFinal,
+        status_pagamento: novoStatus,
+      })
+      .eq('id', pedidoId);
+
+    if (errPed) {
+      Alert.alert('Erro ao atualizar pedido', errPed.message);
+      throw errPed;
+    }
+
+    if (!isParcelado) {
+      await supabase.from('parcelas').delete().eq('pedido_id', pedidoId);
+    } else if (recalcularParcelas) {
+      const { error: errDelParc } = await supabase
+        .from('parcelas')
+        .delete()
+        .eq('pedido_id', pedidoId);
+
+      if (errDelParc) {
+        Alert.alert('Erro ao atualizar parcelas antigas', errDelParc.message);
+        throw errDelParc;
+      }
+
+      const qtdParc = Math.max(1, parseInt(numParcelas, 10) || 1);
+      const valorParcela = Number((novoTotal / qtdParc).toFixed(2));
+      const dataBaseISO = dataPrimeiraParcelaISO || new Date().toISOString().split('T')[0];
+      const [anoBase, mesBase, diaBase] = dataBaseISO.split('-').map(Number);
+
+      const novasParcelasDB = [];
+      for (let i = 0; i < qtdParc; i++) {
+        const dataVenc = new Date(anoBase, (mesBase - 1) + i, diaBase);
+        const vencISO = dataVenc.toISOString().split('T')[0];
+
+        novasParcelasDB.push({
+          id: `${pedidoId}-P${i + 1}-${Date.now()}`,
+          pedido_id: pedidoId,
+          codigo_pedido: pedidoAlvo.codigo,
+          cliente_id: pedidoAlvo.clienteId,
+          cliente_nome: pedidoAlvo.clienteNome,
+          numero_parcela: i + 1,
+          total_parcelas: qtdParc,
+          valor: valorParcela,
+          vencimento_iso: vencISO,
+          paga: false,
+          data_pagamento_iso: null,
+        });
+      }
+
+      if (novasParcelasDB.length > 0) {
+        const { error: errInsParc } = await supabase.from('parcelas').insert(novasParcelasDB);
+        if (errInsParc) {
+          Alert.alert('Erro ao recriar parcelas', errInsParc.message);
+          throw errInsParc;
+        }
+      }
+    }
+
+    await carregarDados();
+  };
+
   const updatePedidoFotoEntrega = async (pedidoId, fotoEntregaUrl) => {
     const urlLimpa = (fotoEntregaUrl || '').trim() || null;
 
@@ -511,6 +647,7 @@ export function StoreProvider({ children }) {
         updateCliente,
         deleteCliente,
         deletePedido,
+        updatePedido,
         updatePedidoFotoEntrega,
         registrarVenda,
         marcarParcelaComoPaga,

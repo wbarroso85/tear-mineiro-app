@@ -12,6 +12,7 @@ import {
   Image,
   Modal,
   ActivityIndicator,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as FileSystem from 'expo-file-system';
@@ -24,6 +25,14 @@ import {
   getTodayBR,
   parseDateBRToISO,
 } from '../utils/formatters';
+
+const FORMAS_PAGAMENTO = [
+  'Pix',
+  'Dinheiro',
+  'Cartão de Débito',
+  'Cartão de Crédito',
+  'Parcelado/Crediário',
+];
 
 function getFirstDayOfMonthBR() {
   const now = new Date();
@@ -75,10 +84,12 @@ const comprimirImagemWeb = (file, maxWidth = 1000, quality = 0.78) => {
 
 export default function PedidosAgendaScreen() {
   const {
+    produtos,
     pedidos,
     parcelas,
     marcarParcelaComoPaga,
     deletePedido,
+    updatePedido,
     updatePedidoFotoEntrega,
   } = useStore();
   const [abaAtiva, setAbaAtiva] = useState('AGENDA');
@@ -96,6 +107,16 @@ export default function PedidosAgendaScreen() {
   const pedidoAlvoFotoRef = useRef(null);
   const cameraInputRef = useRef(null);
   const galeriaInputRef = useRef(null);
+
+  // Estados do modal de edição de pedido
+  const [pedidoEmEdicao, setPedidoEmEdicao] = useState(null);
+  const [itensEdicao, setItensEdicao] = useState([]);
+  const [formaEdicao, setFormaEdicao] = useState('Pix');
+  const [numParcelasEdicao, setNumParcelasEdicao] = useState('2');
+  const [dataPrimeiraParcelaBR, setDataPrimeiraParcelaBR] = useState(getTodayBR());
+  const [buscaProdutoEdicao, setBuscaProdutoEdicao] = useState('');
+  const [mostrarListaProdutos, setMostrarListaProdutos] = useState(false);
+  const [salvandoEdicao, setSalvandoEdicao] = useState(false);
 
   const parcelasOrdenadas = [...parcelas].sort((a, b) => {
     if (a.paga !== b.paga) return a.paga ? 1 : -1;
@@ -143,6 +164,173 @@ export default function PedidosAgendaScreen() {
       if (event?.target) event.target.value = '';
     }
   };
+
+  // --- Lógica de Edição de Pedido ---
+  const abrirEdicaoPedido = (pedido) => {
+    const parcelasDoPedido = parcelas
+      .filter((p) => p.pedidoId === pedido.id)
+      .sort((a, b) => a.numeroParcela - b.numeroParcela);
+
+    setPedidoEmEdicao(pedido);
+    setItensEdicao((pedido.itens || []).map((i) => ({ ...i })));
+    setFormaEdicao(pedido.formaPagamento || 'Pix');
+    setNumParcelasEdicao(
+      parcelasDoPedido.length > 0 ? String(parcelasDoPedido.length) : '2'
+    );
+    setDataPrimeiraParcelaBR(
+      parcelasDoPedido.length > 0
+        ? formatDateBR(parcelasDoPedido[0].vencimentoISO)
+        : getTodayBR()
+    );
+    setBuscaProdutoEdicao('');
+    setMostrarListaProdutos(false);
+  };
+
+  const fecharEdicaoPedido = () => {
+    setPedidoEmEdicao(null);
+    setItensEdicao([]);
+    setBuscaProdutoEdicao('');
+    setMostrarListaProdutos(false);
+    setSalvandoEdicao(false);
+  };
+
+  const getEstoqueDisponivelParaEdicao = (produtoId) => {
+    const prod = produtos.find((p) => p.id === produtoId);
+    const emEstoque = prod ? Number(prod.quantidade) || 0 : 0;
+    const qtdNoPedidoOriginal = (pedidoEmEdicao?.itens || [])
+      .filter((i) => i.produtoId === produtoId)
+      .reduce((acc, i) => acc + (Number(i.quantidade) || 0), 0);
+    return emEstoque + qtdNoPedidoOriginal;
+  };
+
+  const alterarQuantidadeItemEdicao = (produtoId, delta) => {
+    setItensEdicao((prev) =>
+      prev.map((item) => {
+        if (item.produtoId !== produtoId) return item;
+        const maxDisponivel = getEstoqueDisponivelParaEdicao(produtoId);
+        const novaQtd = item.quantidade + delta;
+        if (novaQtd < 1) return item;
+        if (delta > 0 && novaQtd > maxDisponivel) {
+          Alert.alert(
+            'Limite de estoque',
+            `Há apenas ${maxDisponivel} un. disponíveis para ${item.nome} (estoque atual + reservado neste pedido).`
+          );
+          return item;
+        }
+        return { ...item, quantidade: novaQtd };
+      })
+    );
+  };
+
+  const removerItemEdicao = (produtoId) => {
+    setItensEdicao((prev) => prev.filter((item) => item.produtoId !== produtoId));
+  };
+
+  const adicionarProdutoNaEdicao = (produto) => {
+    const maxDisponivel = getEstoqueDisponivelParaEdicao(produto.id);
+    const existente = itensEdicao.find((i) => i.produtoId === produto.id);
+
+    if (existente) {
+      if (existente.quantidade + 1 > maxDisponivel) {
+        Alert.alert(
+          'Limite de estoque',
+          `Sem mais unidades disponíveis de ${produto.nome}.`
+        );
+        return;
+      }
+      setItensEdicao((prev) =>
+        prev.map((i) =>
+          i.produtoId === produto.id ? { ...i, quantidade: i.quantidade + 1 } : i
+        )
+      );
+      return;
+    }
+
+    if (maxDisponivel < 1) {
+      Alert.alert('Sem estoque', `${produto.nome} está com estoque zerado.`);
+      return;
+    }
+
+    setItensEdicao((prev) => [
+      ...prev,
+      {
+        produtoId: produto.id,
+        codigo: produto.codigo,
+        nome: produto.nome,
+        medidasCor: produto.medidasCor || '',
+        quantidade: 1,
+        valorUnitario: Number(produto.valorVenda) || 0,
+      },
+    ]);
+    setMostrarListaProdutos(false);
+    setBuscaProdutoEdicao('');
+  };
+
+  const totalEdicao = useMemo(() => {
+    return itensEdicao.reduce(
+      (acc, i) => acc + (Number(i.valorUnitario) || 0) * (Number(i.quantidade) || 0),
+      0
+    );
+  }, [itensEdicao]);
+
+  const temParcelaPagaNoPedido = useMemo(() => {
+    if (!pedidoEmEdicao) return false;
+    return parcelas.some((p) => p.pedidoId === pedidoEmEdicao.id && p.paga);
+  }, [pedidoEmEdicao, parcelas]);
+
+  const produtosFiltradosEdicao = useMemo(() => {
+    const termo = buscaProdutoEdicao.trim().toLowerCase();
+    return produtos.filter((p) => {
+      if (!termo) return true;
+      return (
+        (p.nome || '').toLowerCase().includes(termo) ||
+        (p.codigo || '').toLowerCase().includes(termo) ||
+        (p.medidasCor || '').toLowerCase().includes(termo)
+      );
+    });
+  }, [produtos, buscaProdutoEdicao]);
+
+  const handleSalvarEdicaoPedido = async () => {
+    if (!pedidoEmEdicao) return;
+    if (itensEdicao.length === 0) {
+      Alert.alert(
+        'Pedido vazio',
+        'O pedido precisa ter pelo menos 1 item. Se quiser cancelar tudo, use a lixeira para excluir o pedido.'
+      );
+      return;
+    }
+
+    let dataISOParcela = new Date().toISOString().split('T')[0];
+    if (formaEdicao === 'Parcelado/Crediário') {
+      const qtdParc = parseInt(numParcelasEdicao, 10);
+      if (!qtdParc || qtdParc < 1) {
+        Alert.alert('Parcelas inválidas', 'Informe ao menos 1 parcela.');
+        return;
+      }
+      dataISOParcela = parseDateBRToISO(dataPrimeiraParcelaBR);
+      if (!dataISOParcela || dataISOParcela.length < 10) {
+        Alert.alert('Data inválida', 'Informe o 1º vencimento no formato DD/MM/AAAA.');
+        return;
+      }
+    }
+
+    try {
+      setSalvandoEdicao(true);
+      await updatePedido({
+        pedidoId: pedidoEmEdicao.id,
+        itensAtualizados: itensEdicao,
+        formaPagamento: formaEdicao,
+        numParcelas: parseInt(numParcelasEdicao, 10) || 1,
+        dataPrimeiraParcelaISO: dataISOParcela,
+        recalcularParcelas: true,
+      });
+      fecharEdicaoPedido();
+    } catch (err) {
+      console.error(err);
+      setSalvandoEdicao(false);
+    }
+  };
+  // --- Fim da Lógica de Edição ---
 
   const confirmarPagamento = (parcela) => {
     const mensagem = `Marcar parcela ${parcela.numeroParcela}/${parcela.totalParcelas} de ${parcela.clienteNome} (${formatCurrency(
@@ -364,8 +552,14 @@ export default function PedidosAgendaScreen() {
       <View style={styles.card}>
         <View style={styles.rowBetween}>
           <Text style={styles.pedidoCodigo}>{item.codigo}</Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Text style={styles.subInfo}>{formatDateBR(item.dataISO)}</Text>
+            <TouchableOpacity
+              style={styles.btnEditIcon}
+              onPress={() => abrirEdicaoPedido(item)}
+            >
+              <Ionicons name="create-outline" size={17} color="#1E5631" />
+            </TouchableOpacity>
             <TouchableOpacity
               style={styles.btnDeleteIcon}
               onPress={() => confirmarExclusaoPedido(item)}
@@ -649,6 +843,7 @@ export default function PedidosAgendaScreen() {
         </ScrollView>
       )}
 
+      {/* Modal: Visualizar Foto de Entrega */}
       <Modal
         visible={Boolean(fotoModalUrl)}
         transparent
@@ -677,6 +872,226 @@ export default function PedidosAgendaScreen() {
             ) : null}
           </View>
         </View>
+      </Modal>
+
+      {/* Modal: Editar Pedido */}
+      <Modal
+        visible={Boolean(pedidoEmEdicao)}
+        transparent
+        animationType="slide"
+        onRequestClose={fecharEdicaoPedido}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.editModalOverlay}
+        >
+          <View style={styles.editModalCard}>
+            <View style={styles.rowBetween}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.editModalTitle}>
+                  Editar Pedido {pedidoEmEdicao?.codigo}
+                </Text>
+                <Text style={styles.subInfo}>{pedidoEmEdicao?.clienteNome}</Text>
+              </View>
+              <TouchableOpacity
+                style={styles.btnFecharModal}
+                onPress={fecharEdicaoPedido}
+              >
+                <Ionicons name="close" size={22} color="#1F2937" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              style={{ marginTop: 10, maxHeight: 460 }}
+              contentContainerStyle={{ paddingBottom: 12 }}
+            >
+              <Text style={styles.sectionMiniTitle}>Itens do Pedido</Text>
+
+              {itensEdicao.length === 0 ? (
+                <Text style={[styles.subInfo, { marginBottom: 10 }]}>
+                  Nenhum item. Adicione um produto abaixo ou exclua o pedido.
+                </Text>
+              ) : (
+                itensEdicao.map((item) => (
+                  <View key={item.produtoId} style={styles.editItemRow}>
+                    <View style={{ flex: 1, paddingRight: 8 }}>
+                      <Text style={styles.editItemNome}>{item.nome}</Text>
+                      <Text style={styles.editItemSub}>
+                        {formatCurrency(item.valorUnitario)} un. • Subtotal:{' '}
+                        {formatCurrency(item.valorUnitario * item.quantidade)}
+                      </Text>
+                    </View>
+
+                    <View style={styles.qtyControls}>
+                      <TouchableOpacity
+                        style={styles.qtyBtn}
+                        onPress={() => alterarQuantidadeItemEdicao(item.produtoId, -1)}
+                      >
+                        <Ionicons name="remove" size={16} color="#1E5631" />
+                      </TouchableOpacity>
+                      <Text style={styles.qtyText}>{item.quantidade}</Text>
+                      <TouchableOpacity
+                        style={styles.qtyBtn}
+                        onPress={() => alterarQuantidadeItemEdicao(item.produtoId, 1)}
+                      >
+                        <Ionicons name="add" size={16} color="#1E5631" />
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.removeItemBtn}
+                        onPress={() => removerItemEdicao(item.produtoId)}
+                      >
+                        <Ionicons name="trash-outline" size={16} color="#D90429" />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))
+              )}
+
+              <TouchableOpacity
+                style={styles.btnAddProdutoToggle}
+                onPress={() => setMostrarListaProdutos((prev) => !prev)}
+              >
+                <Ionicons
+                  name={mostrarListaProdutos ? 'chevron-up' : 'add-circle-outline'}
+                  size={18}
+                  color="#1E5631"
+                />
+                <Text style={styles.btnAddProdutoToggleText}>
+                  {mostrarListaProdutos
+                    ? 'Fechar lista de produtos'
+                    : 'Adicionar item do estoque'}
+                </Text>
+              </TouchableOpacity>
+
+              {mostrarListaProdutos && (
+                <View style={styles.addProdutoBox}>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Buscar produto por nome ou código..."
+                    value={buscaProdutoEdicao}
+                    onChangeText={setBuscaProdutoEdicao}
+                  />
+                  {produtosFiltradosEdicao.slice(0, 15).map((prod) => {
+                    const disponivel = getEstoqueDisponivelParaEdicao(prod.id);
+                    return (
+                      <TouchableOpacity
+                        key={prod.id}
+                        style={styles.addProdutoRow}
+                        onPress={() => adicionarProdutoNaEdicao(prod)}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.editItemNome}>
+                            {prod.codigo} • {prod.nome}
+                          </Text>
+                          <Text style={styles.editItemSub}>
+                            {formatCurrency(prod.valorVenda)} • Disp.: {disponivel} un.
+                          </Text>
+                        </View>
+                        <Ionicons name="add-circle" size={22} color="#1E5631" />
+                      </TouchableOpacity>
+                    );
+                  })}
+                  {produtosFiltradosEdicao.length === 0 && (
+                    <Text style={styles.subInfo}>Nenhum produto encontrado.</Text>
+                  )}
+                </View>
+              )}
+
+              <Text style={[styles.sectionMiniTitle, { marginTop: 14 }]}>
+                Forma de Pagamento
+              </Text>
+              <View style={styles.formasWrap}>
+                {FORMAS_PAGAMENTO.map((forma) => {
+                  const ativa = formaEdicao === forma;
+                  return (
+                    <TouchableOpacity
+                      key={forma}
+                      style={[styles.formaChip, ativa && styles.formaChipAtiva]}
+                      onPress={() => setFormaEdicao(forma)}
+                    >
+                      <Text
+                        style={[
+                          styles.formaChipText,
+                          ativa && styles.formaChipTextAtiva,
+                        ]}
+                      >
+                        {forma}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {formaEdicao === 'Parcelado/Crediário' && (
+                <View style={styles.parcelasEditBox}>
+                  {temParcelaPagaNoPedido && (
+                    <Text style={styles.avisoParcelaPaga}>
+                      Atenção: este pedido já tem parcela(s) paga(s). Ao salvar, as
+                      parcelas serão recalculadas com o novo total como em aberto.
+                    </Text>
+                  )}
+                  <View style={styles.rowInputs}>
+                    <View style={{ flex: 1, marginRight: 6 }}>
+                      <Text style={styles.inputLabel}>Nº de Parcelas</Text>
+                      <TextInput
+                        style={styles.input}
+                        keyboardType="numeric"
+                        value={numParcelasEdicao}
+                        onChangeText={setNumParcelasEdicao}
+                      />
+                    </View>
+                    <View style={{ flex: 1, marginLeft: 6 }}>
+                      <Text style={styles.inputLabel}>1º Vencimento</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="DD/MM/AAAA"
+                        value={dataPrimeiraParcelaBR}
+                        onChangeText={setDataPrimeiraParcelaBR}
+                      />
+                    </View>
+                  </View>
+                </View>
+              )}
+
+              <View style={styles.resumoTotalBox}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.subInfo}>Total anterior:</Text>
+                  <Text style={styles.subInfo}>
+                    {formatCurrency(pedidoEmEdicao?.total || 0)}
+                  </Text>
+                </View>
+                <View style={[styles.rowBetween, { marginTop: 4 }]}>
+                  <Text style={styles.novoTotalLabel}>Novo total:</Text>
+                  <Text style={styles.novoTotalValor}>
+                    {formatCurrency(totalEdicao)}
+                  </Text>
+                </View>
+              </View>
+            </ScrollView>
+
+            <View style={styles.editModalButtons}>
+              <TouchableOpacity
+                style={[styles.btnModal, styles.btnCancelModal]}
+                onPress={fecharEdicaoPedido}
+                disabled={salvandoEdicao}
+              >
+                <Text style={styles.btnCancelModalText}>Cancelar</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.btnModal, styles.btnSaveModal]}
+                onPress={handleSalvarEdicaoPedido}
+                disabled={salvandoEdicao}
+              >
+                {salvandoEdicao ? (
+                  <ActivityIndicator size="small" color="#FFF" />
+                ) : (
+                  <Text style={styles.btnSaveModalText}>Salvar Alterações</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -716,6 +1131,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 4,
+  },
+  btnEditIcon: {
+    backgroundColor: '#E8F3EE',
+    padding: 5,
+    borderRadius: 8,
   },
   btnDeleteIcon: {
     backgroundColor: '#FEE2E2',
@@ -919,5 +1339,191 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     marginTop: 8,
     backgroundColor: '#111827',
+  },
+  // Estilos do Modal de Edição de Pedido
+  editModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'center',
+    padding: 14,
+  },
+  editModalCard: {
+    backgroundColor: '#FFF',
+    borderRadius: 16,
+    padding: 16,
+    maxHeight: '90%',
+  },
+  editModalTitle: {
+    fontSize: 17,
+    fontWeight: 'bold',
+    color: '#1E5631',
+  },
+  editItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 8,
+  },
+  editItemNome: {
+    fontSize: 13,
+    fontWeight: 'bold',
+    color: '#1F2937',
+  },
+  editItemSub: {
+    fontSize: 12,
+    color: '#6B7280',
+    marginTop: 2,
+  },
+  qtyControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  qtyBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 6,
+    backgroundColor: '#E8F3EE',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  qtyText: {
+    minWidth: 20,
+    textAlign: 'center',
+    fontWeight: 'bold',
+    fontSize: 14,
+    color: '#111827',
+  },
+  removeItemBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 6,
+    backgroundColor: '#FEE2E2',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginLeft: 2,
+  },
+  btnAddProdutoToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#E8F3EE',
+    borderWidth: 1,
+    borderColor: '#1E5631',
+    borderStyle: 'dashed',
+    borderRadius: 8,
+    paddingVertical: 9,
+    marginTop: 4,
+  },
+  btnAddProdutoToggleText: {
+    color: '#1E5631',
+    fontWeight: 'bold',
+    fontSize: 13,
+  },
+  addProdutoBox: {
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 8,
+  },
+  addProdutoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E7EB',
+  },
+  formasWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 8,
+  },
+  formaChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 8,
+    backgroundColor: '#F3F4F6',
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+  },
+  formaChipAtiva: {
+    backgroundColor: '#1E5631',
+    borderColor: '#1E5631',
+  },
+  formaChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#374151',
+  },
+  formaChipTextAtiva: {
+    color: '#FFF',
+  },
+  parcelasEditBox: {
+    backgroundColor: '#FEFCE8',
+    borderWidth: 1,
+    borderColor: '#FDE047',
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 6,
+  },
+  avisoParcelaPaga: {
+    fontSize: 12,
+    color: '#854D0E',
+    marginBottom: 8,
+    fontWeight: '600',
+  },
+  resumoTotalBox: {
+    backgroundColor: '#E8F3EE',
+    borderRadius: 10,
+    padding: 12,
+    marginTop: 12,
+  },
+  novoTotalLabel: {
+    fontSize: 15,
+    fontWeight: 'bold',
+    color: '#1F2937',
+  },
+  novoTotalValor: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#1E5631',
+  },
+  editModalButtons: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
+    paddingTop: 12,
+  },
+  btnModal: {
+    paddingVertical: 11,
+    paddingHorizontal: 18,
+    borderRadius: 8,
+    minWidth: 100,
+    alignItems: 'center',
+  },
+  btnCancelModal: {
+    backgroundColor: '#E5E7EB',
+  },
+  btnCancelModalText: {
+    color: '#374151',
+    fontWeight: '600',
+  },
+  btnSaveModal: {
+    backgroundColor: '#1E5631',
+  },
+  btnSaveModalText: {
+    color: '#FFF',
+    fontWeight: 'bold',
   },
 });
