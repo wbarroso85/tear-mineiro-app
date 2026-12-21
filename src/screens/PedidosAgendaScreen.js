@@ -118,10 +118,9 @@ export default function PedidosAgendaScreen() {
   const [mostrarListaProdutos, setMostrarListaProdutos] = useState(false);
   const [salvandoEdicao, setSalvandoEdicao] = useState(false);
 
-  const parcelasOrdenadas = [...parcelas].sort((a, b) => {
-    if (a.paga !== b.paga) return a.paga ? 1 : -1;
-    return a.vencimentoISO.localeCompare(b.vencimentoISO);
-  });
+  const parcelasEmAberto = parcelas
+    .filter((p) => !p.paga)
+    .sort((a, b) => a.vencimentoISO.localeCompare(b.vencimentoISO));
 
   const abrirCameraPedido = (pedido) => {
     pedidoAlvoFotoRef.current = pedido;
@@ -700,7 +699,7 @@ export default function PedidosAgendaScreen() {
               abaAtiva === 'AGENDA' && styles.switchTextActive,
             ]}
           >
-            Parcelas ({parcelas.filter((p) => !p.paga).length})
+            Parcelas ({parcelasEmAberto.length})
           </Text>
         </TouchableOpacity>
 
@@ -735,11 +734,11 @@ export default function PedidosAgendaScreen() {
 
       {abaAtiva === 'AGENDA' && (
         <FlatList
-          data={parcelasOrdenadas}
+          data={parcelasEmAberto}
           keyExtractor={(item) => item.id}
           renderItem={renderParcela}
           ListEmptyComponent={
-            <Text style={styles.emptyText}>Nenhuma parcela registrada.</Text>
+            <Text style={styles.emptyText}>Nenhuma parcela em aberto.</Text>
           }
         />
       )}
