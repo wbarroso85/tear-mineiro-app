@@ -351,16 +351,26 @@ export function StoreProvider({ children }) {
     }
 
     const itensAntigos = Array.isArray(pedidoAlvo.itens) ? pedidoAlvo.itens : [];
-    const itensNovos = (itensAtualizados || []).map((i) => ({
-      linhaId: i.linhaId || `${i.produtoId}-${i.isBrinde ? 'brinde' : 'normal'}`,
-      produtoId: i.produtoId,
-      codigo: i.codigo,
-      nome: i.nome,
-      medidasCor: i.medidasCor || '',
-      quantidade: Math.max(1, parseInt(i.quantidade, 10) || 1),
-      valorUnitario: i.isBrinde ? 0 : Math.max(0, Number(i.valorUnitario) || 0),
-      isBrinde: Boolean(i.isBrinde),
-    }));
+    const itensNovos = (itensAtualizados || []).map((i) => {
+      const prodRef = produtos.find((p) => p.id === i.produtoId);
+      const custoSnap =
+        i.valorCustoUnitario !== undefined && i.valorCustoUnitario !== null
+          ? Number(i.valorCustoUnitario) || 0
+          : i.valorCusto !== undefined && i.valorCusto !== null
+          ? Number(i.valorCusto) || 0
+          : Number(prodRef?.valorCusto) || 0;
+      return {
+        linhaId: i.linhaId || `${i.produtoId}-${i.isBrinde ? 'brinde' : 'normal'}`,
+        produtoId: i.produtoId,
+        codigo: i.codigo,
+        nome: i.nome,
+        medidasCor: i.medidasCor || '',
+        quantidade: Math.max(1, parseInt(i.quantidade, 10) || 1),
+        valorUnitario: i.isBrinde ? 0 : Math.max(0, Number(i.valorUnitario) || 0),
+        valorCustoUnitario: custoSnap,
+        isBrinde: Boolean(i.isBrinde),
+      };
+    });
 
     // Calcula diferença de estoque por produto (qtdNova - qtdAntiga)
     const mapaAntigo = {};
@@ -522,16 +532,26 @@ export function StoreProvider({ children }) {
     const isParcelado = formaPagamento === 'Parcelado/Crediário';
     const statusPagamento = isParcelado ? 'Parcelado (Em aberto)' : 'Pago';
 
-    const itensResumo = itensCarrinho.map((i) => ({
-      linhaId: i.linhaId || `${i.produtoId}-${i.isBrinde ? 'brinde' : 'normal'}`,
-      produtoId: i.produtoId,
-      codigo: i.codigo,
-      nome: i.nome,
-      medidasCor: i.medidasCor,
-      quantidade: i.quantidade,
-      valorUnitario: i.isBrinde ? 0 : Number(i.valorUnitario) || 0,
-      isBrinde: Boolean(i.isBrinde),
-    }));
+    const itensResumo = itensCarrinho.map((i) => {
+      const prodRef = produtos.find((p) => p.id === i.produtoId);
+      const custoSnap =
+        i.valorCustoUnitario !== undefined && i.valorCustoUnitario !== null
+          ? Number(i.valorCustoUnitario) || 0
+          : i.valorCusto !== undefined && i.valorCusto !== null
+          ? Number(i.valorCusto) || 0
+          : Number(prodRef?.valorCusto) || 0;
+      return {
+        linhaId: i.linhaId || `${i.produtoId}-${i.isBrinde ? 'brinde' : 'normal'}`,
+        produtoId: i.produtoId,
+        codigo: i.codigo,
+        nome: i.nome,
+        medidasCor: i.medidasCor,
+        quantidade: i.quantidade,
+        valorUnitario: i.isBrinde ? 0 : Number(i.valorUnitario) || 0,
+        valorCustoUnitario: custoSnap,
+        isBrinde: Boolean(i.isBrinde),
+      };
+    });
 
     const pedidoDB = {
       id: pedidoId,

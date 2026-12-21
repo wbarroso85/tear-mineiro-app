@@ -650,36 +650,124 @@ export default function PedidosAgendaScreen() {
     setFiltroAplicado({ inicioISO, fimISO });
   };
 
-  const relatorioDados = useMemo(() => {
-    const filtrados = pedidos.filter((p) => {
-      const dataPedido = (p.dataISO || '').split('T')[0];
-      return (
-        dataPedido >= filtroAplicado.inicioISO &&
-        dataPedido <= filtroAplicado.fimISO
-      );
-    });
+  const calcularFinanceiroPedido = (pedido) => {
+    const itens = Array.isArray(pedido.itens) ? pedido.itens : [];
+    let subtotalBruto = 0;
+    let custoTotal = 0;
+    let custoBrindes = 0;
+    let qtdItens = 0;
+    let qtdBrindes = 0;
 
-    const faturamentoTotal = filtrados.reduce(
-      (acc, p) => acc + (Number(p.total) || 0),
+    for (const item of itens) {
+      const qtd = Number(item.quantidade) || 0;
+      const isBrinde = Boolean(item.isBrinde || Number(item.valorUnitario) === 0);
+      const prodRef = produtos.find((p) => p.id === item.produtoId);
+      const custoUnit =
+        item.valorCustoUnitario !== undefined && item.valorCustoUnitario !== null
+          ? Number(item.valorCustoUnitario) || 0
+          : Number(prodRef?.valorCusto) || 0;
+      const custoLinha = qtd * custoUnit;
+
+      qtdItens += qtd;
+      custoTotal += custoLinha;
+
+      if (isBrinde) {
+        qtdBrindes += qtd;
+        custoBrindes += custoLinha;
+      } else {
+        subtotalBruto += qtd * (Number(item.valorUnitario) || 0);
+      }
+    }
+
+    const descontoFinal = Number(pedido.desconto) || 0;
+    const valorLiquido = Number(pedido.total) || 0;
+    const lucro = valorLiquido - custoTotal;
+    const margemPct = valorLiquido > 0 ? (lucro / valorLiquido) * 100 : 0;
+
+    return {
+      subtotalBruto,
+      descontoFinal,
+      valorLiquido,
+      custoTotal,
+      custoBrindes,
+      qtdItens,
+      qtdBrindes,
+      lucro,
+      margemPct,
+    };
+  };
+
+  const relatorioDados = useMemo(() => {
+    const filtrados = pedidos
+      .filter((p) => {
+        const dataPedido = (p.dataISO || '').split('T')[0];
+        return (
+          dataPedido >= filtroAplicado.inicioISO &&
+          dataPedido <= filtroAplicado.fimISO
+        );
+      })
+      .map((p) => ({
+        ...p,
+        financeiro: calcularFinanceiroPedido(p),
+      }));
+
+    const faturamentoBruto = filtrados.reduce(
+      (acc, p) => acc + p.financeiro.subtotalBruto,
       0
     );
+    const descontosTotais = filtrados.reduce(
+      (acc, p) => acc + p.financeiro.descontoFinal,
+      0
+    );
+    const faturamentoTotal = filtrados.reduce(
+      (acc, p) => acc + p.financeiro.valorLiquido,
+      0
+    );
+    const custoTotal = filtrados.reduce(
+      (acc, p) => acc + p.financeiro.custoTotal,
+      0
+    );
+    const custoBrindesTotal = filtrados.reduce(
+      (acc, p) => acc + p.financeiro.custoBrindes,
+      0
+    );
+    const qtdBrindesTotal = filtrados.reduce(
+      (acc, p) => acc + p.financeiro.qtdBrindes,
+      0
+    );
+    const lucroTotal = faturamentoTotal - custoTotal;
+    const margemMediaPct =
+      faturamentoTotal > 0 ? (lucroTotal / faturamentoTotal) * 100 : 0;
     const qtdVendas = filtrados.length;
     const ticketMedio = qtdVendas > 0 ? faturamentoTotal / qtdVendas : 0;
 
     const porForma = filtrados.reduce((acc, p) => {
       const forma = p.formaPagamento || 'Outros';
-      acc[forma] = (acc[forma] || 0) + (Number(p.total) || 0);
+      if (!acc[forma]) {
+        acc[forma] = { faturamento: 0, desconto: 0, custo: 0, lucro: 0 };
+      }
+      acc[forma].faturamento += p.financeiro.valorLiquido;
+      acc[forma].desconto += p.financeiro.descontoFinal;
+      acc[forma].custo += p.financeiro.custoTotal;
+      acc[forma].lucro += p.financeiro.lucro;
       return acc;
     }, {});
 
     return {
       filtrados,
+      faturamentoBruto,
+      descontosTotais,
       faturamentoTotal,
+      custoTotal,
+      custoBrindesTotal,
+      qtdBrindesTotal,
+      lucroTotal,
+      margemMediaPct,
       qtdVendas,
       ticketMedio,
       porForma,
     };
-  }, [pedidos, filtroAplicado]);
+  }, [pedidos, produtos, filtroAplicado]);
 
   const exportarCSVRelatorio = async () => {
     if (relatorioDados.filtrados.length === 0) {
@@ -688,37 +776,57 @@ export default function PedidosAgendaScreen() {
     }
 
     try {
+      const formatNumBR = (val) => (Number(val) || 0).toFixed(2).replace('.', ',');
+
       const cabecalho = [
         'Codigo_Pedido',
         'Data',
         'Cliente',
         'Itens',
+        'Qtd_Itens',
+        'Qtd_Brindes',
         'Forma_Pagamento',
         'Status',
-        'Total_R$',
+        'Subtotal_Bruto_R$',
+        'Desconto_R$',
+        'Valor_Final_R$',
+        'Custo_Total_R$',
+        'Custo_Brindes_R$',
+        'Lucro_R$',
+        'Margem_%',
       ].join(';');
 
       const linhas = relatorioDados.filtrados.map((p) => {
-        const itensTexto = p.itens
-          .map((i) => `${i.quantidade}x ${i.nome}`)
+        const fin = p.financeiro || calcularFinanceiroPedido(p);
+        const itensTexto = (p.itens || [])
+          .map((i) => {
+            const tag = i.isBrinde || Number(i.valorUnitario) === 0 ? ' [BRINDE]' : '';
+            return `${i.quantidade}x ${i.nome}${tag}`;
+          })
           .join(' | ')
           .replace(/;/g, ',');
-        const valorFormatado = (Number(p.total) || 0)
-          .toFixed(2)
-          .replace('.', ',');
+
         return [
           p.codigo,
           formatDateBR(p.dataISO),
           `"${(p.clienteNome || '').replace(/"/g, '')}"`,
           `"${itensTexto}"`,
+          fin.qtdItens,
+          fin.qtdBrindes,
           `"${p.formaPagamento || ''}"`,
           `"${p.statusPagamento || ''}"`,
-          valorFormatado,
+          formatNumBR(fin.subtotalBruto),
+          formatNumBR(fin.descontoFinal),
+          formatNumBR(fin.valorLiquido),
+          formatNumBR(fin.custoTotal),
+          formatNumBR(fin.custoBrindes),
+          formatNumBR(fin.lucro),
+          formatNumBR(fin.margemPct),
         ].join(';');
       });
 
       const csvConteudo = '\uFEFF' + [cabecalho, ...linhas].join('\n');
-      const nomeArquivo = `relatorio_vendas_${filtroAplicado.inicioISO}_a_${filtroAplicado.fimISO}.csv`;
+      const nomeArquivo = `relatorio_vendas_lucro_${filtroAplicado.inicioISO}_a_${filtroAplicado.fimISO}.csv`;
 
       if (Platform.OS === 'web') {
         const blob = new Blob([csvConteudo], {
@@ -740,7 +848,7 @@ export default function PedidosAgendaScreen() {
 
       await Sharing.shareAsync(caminho, {
         mimeType: 'text/csv',
-        dialogTitle: 'Exportar Relatório de Vendas (Excel)',
+        dialogTitle: 'Exportar Relatório Financeiro (Excel / BI)',
       });
     } catch (erro) {
       Alert.alert('Erro ao exportar', erro.message);
@@ -1394,15 +1502,57 @@ export default function PedidosAgendaScreen() {
 
           <View style={styles.kpiRow}>
             <View style={styles.kpiCard}>
-              <Text style={styles.kpiLabel}>Faturamento</Text>
+              <Text style={styles.kpiLabel}>Faturamento Líquido</Text>
               <Text style={styles.kpiValue}>
                 {formatCurrency(relatorioDados.faturamentoTotal)}
               </Text>
+              <Text style={styles.kpiSub}>
+                Bruto: {formatCurrency(relatorioDados.faturamentoBruto)}
+              </Text>
             </View>
-            <View style={styles.kpiCard}>
-              <Text style={styles.kpiLabel}>Vendas / Ticket</Text>
+            <View
+              style={[
+                styles.kpiCard,
+                relatorioDados.lucroTotal >= 0
+                  ? styles.kpiCardLucro
+                  : styles.kpiCardPrejuizo,
+              ]}
+            >
+              <Text style={styles.kpiLabel}>Lucro Líquido</Text>
+              <Text
+                style={[
+                  styles.kpiValue,
+                  relatorioDados.lucroTotal < 0 && { color: '#D90429' },
+                ]}
+              >
+                {formatCurrency(relatorioDados.lucroTotal)}
+              </Text>
+              <Text style={styles.kpiSub}>
+                Margem: {relatorioDados.margemMediaPct.toFixed(1).replace('.', ',')}%
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.kpiRow}>
+            <View style={styles.kpiCardNeutral}>
+              <Text style={styles.kpiLabel}>Custo Total (CMV)</Text>
               <Text style={styles.kpiValueSmall}>
-                {relatorioDados.qtdVendas} un. •{' '}
+                {formatCurrency(relatorioDados.custoTotal)}
+              </Text>
+              {relatorioDados.qtdBrindesTotal > 0 && (
+                <Text style={styles.kpiSub}>
+                  Inclui {relatorioDados.qtdBrindesTotal} brinde(s):{' '}
+                  {formatCurrency(relatorioDados.custoBrindesTotal)}
+                </Text>
+              )}
+            </View>
+            <View style={styles.kpiCardWarn}>
+              <Text style={styles.kpiLabel}>Descontos</Text>
+              <Text style={[styles.kpiValueSmall, { color: '#B45309' }]}>
+                - {formatCurrency(relatorioDados.descontosTotais)}
+              </Text>
+              <Text style={styles.kpiSub}>
+                {relatorioDados.qtdVendas} venda(s) • Ticket{' '}
                 {formatCurrency(relatorioDados.ticketMedio)}
               </Text>
             </View>
@@ -1411,10 +1561,22 @@ export default function PedidosAgendaScreen() {
           {Object.keys(relatorioDados.porForma).length > 0 && (
             <View style={styles.card}>
               <Text style={styles.sectionMiniTitle}>Por Forma de Pagamento</Text>
-              {Object.entries(relatorioDados.porForma).map(([forma, valor]) => (
+              {Object.entries(relatorioDados.porForma).map(([forma, dados]) => (
                 <View key={forma} style={styles.formaRow}>
                   <Text style={styles.subInfo}>{forma}</Text>
-                  <Text style={styles.formaValor}>{formatCurrency(valor)}</Text>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={styles.formaValor}>
+                      {formatCurrency(dados.faturamento)}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.formaLucroSub,
+                        dados.lucro < 0 && { color: '#D90429' },
+                      ]}
+                    >
+                      Lucro: {formatCurrency(dados.lucro)}
+                    </Text>
+                  </View>
                 </View>
               ))}
             </View>
@@ -1429,9 +1591,36 @@ export default function PedidosAgendaScreen() {
               Nenhuma venda encontrada nesse intervalo de datas.
             </Text>
           ) : (
-            relatorioDados.filtrados.map((item) => (
-              <View key={item.id}>{renderPedido({ item })}</View>
-            ))
+            relatorioDados.filtrados.map((item) => {
+              const fin = item.financeiro;
+              return (
+                <View key={item.id} style={styles.relPedidoWrap}>
+                  {renderPedido({ item })}
+                  <View style={styles.relResumoStrip}>
+                    <Text style={styles.relStripText}>
+                      Custo: <Text style={styles.relStripBold}>{formatCurrency(fin.custoTotal)}</Text>
+                    </Text>
+                    <Text style={styles.relStripText}>
+                      Desc.:{' '}
+                      <Text style={[styles.relStripBold, fin.descontoFinal > 0 && { color: '#B45309' }]}>
+                        {formatCurrency(fin.descontoFinal)}
+                      </Text>
+                    </Text>
+                    <Text style={styles.relStripText}>
+                      Lucro:{' '}
+                      <Text
+                        style={[
+                          styles.relStripBold,
+                          { color: fin.lucro >= 0 ? '#059669' : '#D90429' },
+                        ]}
+                      >
+                        {formatCurrency(fin.lucro)} ({fin.margemPct.toFixed(0)}%)
+                      </Text>
+                    </Text>
+                  </View>
+                </View>
+              );
+            })
           )}
         </ScrollView>
       )}
@@ -2417,5 +2606,57 @@ const styles = StyleSheet.create({
     color: '#D90429',
     fontWeight: 'bold',
     fontSize: 13,
+  },
+  kpiSub: {
+    fontSize: 11,
+    color: '#4B5563',
+    marginTop: 2,
+  },
+  kpiCardLucro: {
+    backgroundColor: '#D1FAE5',
+  },
+  kpiCardPrejuizo: {
+    backgroundColor: '#FEE2E2',
+  },
+  kpiCardNeutral: {
+    flex: 1,
+    backgroundColor: '#F3F4F6',
+    padding: 12,
+    borderRadius: 10,
+  },
+  kpiCardWarn: {
+    flex: 1,
+    backgroundColor: '#FEF3C7',
+    padding: 12,
+    borderRadius: 10,
+  },
+  formaLucroSub: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#059669',
+  },
+  relPedidoWrap: {
+    marginBottom: 4,
+  },
+  relResumoStrip: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#F4F8F5',
+    borderWidth: 1,
+    borderColor: '#D1E7D8',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginTop: -6,
+    marginBottom: 10,
+  },
+  relStripText: {
+    fontSize: 11,
+    color: '#4B5563',
+  },
+  relStripBold: {
+    fontWeight: 'bold',
+    color: '#1F2937',
   },
 });
