@@ -97,6 +97,7 @@ export default function PedidosAgendaScreen() {
     updatePedidoFotoEntrega,
   } = useStore();
   const [abaAtiva, setAbaAtiva] = useState('AGENDA');
+  const [pedidoDetalheId, setPedidoDetalheId] = useState(null);
   const [buscaParcelas, setBuscaParcelas] = useState('');
   const [filtroStatusParcela, setFiltroStatusParcela] = useState('TODAS'); // TODAS | ATRASADAS | EM_DIA
   const [buscaPedidos, setBuscaPedidos] = useState('');
@@ -177,6 +178,11 @@ export default function PedidosAgendaScreen() {
       );
     });
   }, [pedidos, buscaPedidos, filtroStatusPedido]);
+
+  const pedidoDetalhe = useMemo(
+    () => pedidos.find((p) => p.id === pedidoDetalheId) || null,
+    [pedidos, pedidoDetalheId]
+  );
 
   const abrirCameraPedido = (pedido) => {
     pedidoAlvoFotoRef.current = pedido;
@@ -611,6 +617,7 @@ export default function PedidosAgendaScreen() {
 
     if (Platform.OS === 'web') {
       if (window.confirm(msg)) {
+        if (pedidoDetalheId === pedido.id) setPedidoDetalheId(null);
         deletePedido(pedido.id, true);
       }
       return;
@@ -621,7 +628,10 @@ export default function PedidosAgendaScreen() {
       {
         text: 'Excluir Pedido',
         style: 'destructive',
-        onPress: () => deletePedido(pedido.id, true),
+        onPress: () => {
+          if (pedidoDetalheId === pedido.id) setPedidoDetalheId(null);
+          deletePedido(pedido.id, true);
+        },
       },
     ]);
   };
@@ -797,27 +807,38 @@ export default function PedidosAgendaScreen() {
   };
 
   const renderPedido = ({ item }) => {
-    const enviandoEstaFoto = enviandoFotoId === item.id;
-    const parcelasDoPedido = parcelas
-      .filter((p) => p.pedidoId === item.id)
-      .sort((a, b) => a.numeroParcela - b.numeroParcela);
-    const hojeISO = new Date().toISOString().split('T')[0];
+    const qtdItens = (item.itens || []).reduce(
+      (acc, prod) => acc + (Number(prod.quantidade) || 0),
+      0
+    );
+    const parcelasDoPedido = parcelas.filter((p) => p.pedidoId === item.id);
+    const parcelasPagas = parcelasDoPedido.filter((p) => p.paga).length;
 
     return (
-      <View style={styles.card}>
+      <TouchableOpacity
+        style={styles.card}
+        activeOpacity={0.75}
+        onPress={() => setPedidoDetalheId(item.id)}
+      >
         <View style={styles.rowBetween}>
           <Text style={styles.pedidoCodigo}>{item.codigo}</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Text style={styles.subInfo}>{formatDateBR(item.dataISO)}</Text>
             <TouchableOpacity
               style={styles.btnEditIcon}
-              onPress={() => abrirEdicaoPedido(item)}
+              onPress={(e) => {
+                e?.stopPropagation?.();
+                abrirEdicaoPedido(item);
+              }}
             >
               <Ionicons name="create-outline" size={17} color="#1E5631" />
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.btnDeleteIcon}
-              onPress={() => confirmarExclusaoPedido(item)}
+              onPress={(e) => {
+                e?.stopPropagation?.();
+                confirmarExclusaoPedido(item);
+              }}
             >
               <Ionicons name="trash-outline" size={17} color="#D90429" />
             </TouchableOpacity>
@@ -826,156 +847,19 @@ export default function PedidosAgendaScreen() {
 
         <Text style={styles.clienteNome}>{item.clienteNome}</Text>
 
-        <View style={styles.itensList}>
-          {item.itens.map((prod, index) => (
-            <Text key={index} style={styles.itemLine}>
-              • {prod.quantidade}x {prod.nome}
-              {prod.medidasCor ? ` (${prod.medidasCor})` : ''}
-              {prod.isBrinde || Number(prod.valorUnitario) === 0 ? '  [BRINDE]' : ''}
-            </Text>
-          ))}
-          {Number(item.desconto) > 0 && (
-            <Text style={styles.descontoTagLine}>
-              Desconto aplicado: - {formatCurrency(item.desconto)}
-            </Text>
-          )}
+        <View style={styles.compactMetaRow}>
+          <Text style={styles.subInfo}>
+            {item.formaPagamento}
+            {qtdItens > 0 ? ` • ${qtdItens} ${qtdItens === 1 ? 'item' : 'itens'}` : ''}
+            {parcelasDoPedido.length > 0
+              ? ` • ${parcelasPagas}/${parcelasDoPedido.length} pagas`
+              : ''}
+          </Text>
         </View>
 
-        {Platform.OS === 'web' && (
-          <View style={styles.fotoEntregaBox}>
-            {item.fotoEntregaUrl ? (
-              <TouchableOpacity
-                onPress={() => {
-                  setFotoModalUrl(item.fotoEntregaUrl);
-                  setFotoModalTitulo(`Comprovante • ${item.codigo} (${item.clienteNome})`);
-                }}
-              >
-                <Image
-                  source={{ uri: item.fotoEntregaUrl }}
-                  style={styles.fotoEntregaThumb}
-                  resizeMode="cover"
-                />
-              </TouchableOpacity>
-            ) : (
-              <View style={styles.fotoEntregaPlaceholder}>
-                <Ionicons name="camera-outline" size={20} color="#6B7280" />
-              </View>
-            )}
-
-            <View style={{ flex: 1 }}>
-              <Text style={styles.fotoEntregaLabel}>
-                {item.fotoEntregaUrl ? 'Prova de entrega anexada' : 'Foto de entrega (opcional)'}
-              </Text>
-              {enviandoEstaFoto ? (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
-                  <ActivityIndicator size="small" color="#1E5631" />
-                  <Text style={styles.subInfo}>Enviando foto...</Text>
-                </View>
-              ) : (
-                <View style={styles.fotoEntregaBtns}>
-                  <TouchableOpacity
-                    style={[styles.btnFotoMini, styles.btnFotoCamera]}
-                    onPress={() => abrirCameraPedido(item)}
-                  >
-                    <Ionicons name="camera-outline" size={14} color="#FFF" />
-                    <Text style={styles.btnFotoCameraText}>
-                      {item.fotoEntregaUrl ? 'Refazer' : 'Tirar Foto'}
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.btnFotoMini}
-                    onPress={() => abrirGaleriaPedido(item)}
-                  >
-                    <Ionicons name="image-outline" size={14} color="#1E5631" />
-                    <Text style={styles.btnFotoMiniText}>Galeria</Text>
-                  </TouchableOpacity>
-
-                  {item.fotoEntregaUrl ? (
-                    <TouchableOpacity
-                      style={styles.btnFotoMini}
-                      onPress={() => {
-                        setFotoModalUrl(item.fotoEntregaUrl);
-                        setFotoModalTitulo(`Comprovante • ${item.codigo} (${item.clienteNome})`);
-                      }}
-                    >
-                      <Ionicons name="expand-outline" size={14} color="#1E5631" />
-                      <Text style={styles.btnFotoMiniText}>Ver</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-              )}
-            </View>
-          </View>
-        )}
-
-        {parcelasDoPedido.length > 0 && (
-          <View style={styles.parcelasPedidoBox}>
-            <Text style={styles.parcelasPedidoTitle}>
-              Parcelas ({parcelasDoPedido.filter((p) => p.paga).length}/
-              {parcelasDoPedido.length} pagas)
-            </Text>
-            {parcelasDoPedido.map((parc) => {
-              const atrasada = !parc.paga && parc.vencimentoISO < hojeISO;
-              return (
-                <View key={parc.id} style={styles.parcelaPedidoRow}>
-                  <View style={{ flex: 1, paddingRight: 8 }}>
-                    <Text style={styles.parcelaPedidoLinha}>
-                      {parc.numeroParcela}/{parc.totalParcelas} •{' '}
-                      {formatCurrency(parc.valor)}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.parcelaPedidoMeta,
-                        atrasada && { color: '#D90429', fontWeight: '600' },
-                      ]}
-                    >
-                      Prazo: {formatDateBR(parc.vencimentoISO)}
-                      {parc.paga && parc.dataPagamentoISO
-                        ? `  •  Pago em: ${formatDateBR(parc.dataPagamentoISO)}`
-                        : atrasada
-                        ? '  •  ATRASADA'
-                        : '  •  Em aberto'}
-                    </Text>
-                  </View>
-
-                  {parc.paga ? (
-                    <TouchableOpacity
-                      style={styles.btnEstornarMini}
-                      onPress={() => confirmarCancelamentoPagamento(parc)}
-                    >
-                      <Ionicons
-                        name="arrow-undo-outline"
-                        size={13}
-                        color="#D90429"
-                      />
-                      <Text style={styles.btnEstornarMiniText}>Estornar</Text>
-                    </TouchableOpacity>
-                  ) : (
-                    <TouchableOpacity
-                      style={styles.btnPagarMini}
-                      onPress={() => confirmarPagamento(parc)}
-                    >
-                      <Ionicons
-                        name="checkmark-outline"
-                        size={13}
-                        color="#FFF"
-                      />
-                      <Text style={styles.btnPagarMiniText}>Pagar</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              );
-            })}
-          </View>
-        )}
-
         <View style={styles.footerRow}>
-          <View>
-            <Text style={styles.subInfo}>{item.formaPagamento}</Text>
-            <Text style={styles.valorParcela}>{formatCurrency(item.total)}</Text>
-          </View>
-          <View style={{ alignItems: 'flex-end', gap: 6 }}>
+          <Text style={styles.valorParcela}>{formatCurrency(item.total)}</Text>
+          <View style={{ alignItems: 'flex-end', gap: 4 }}>
             <View
               style={[
                 styles.badge,
@@ -986,16 +870,271 @@ export default function PedidosAgendaScreen() {
             >
               <Text style={styles.badgeText}>{item.statusPagamento}</Text>
             </View>
+            <View style={styles.verDetalhesHint}>
+              <Text style={styles.verDetalhesText}>Ver detalhes</Text>
+              <Ionicons name="chevron-forward" size={14} color="#1E5631" />
+            </View>
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
+  const renderDetalhePedido = () => {
+    if (!pedidoDetalhe) return null;
+    const item = pedidoDetalhe;
+    const enviandoEstaFoto = enviandoFotoId === item.id;
+    const parcelasDoPedido = parcelas
+      .filter((p) => p.pedidoId === item.id)
+      .sort((a, b) => a.numeroParcela - b.numeroParcela);
+    const hojeISO = new Date().toISOString().split('T')[0];
+
+    const subtotal = (item.itens || []).reduce(
+      (acc, i) =>
+        acc +
+        (i.isBrinde ? 0 : (Number(i.valorUnitario) || 0)) *
+          (Number(i.quantidade) || 0),
+      0
+    );
+
+    return (
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 30 }}>
+        <View style={styles.detalheHeader}>
+          <TouchableOpacity
+            style={styles.btnVoltar}
+            onPress={() => setPedidoDetalheId(null)}
+          >
+            <Ionicons name="arrow-back" size={18} color="#1E5631" />
+            <Text style={styles.btnVoltarText}>Voltar</Text>
+          </TouchableOpacity>
+          <Text style={styles.detalheHeaderTitle}>Pedido {item.codigo}</Text>
+          <Text style={styles.subInfo}>{formatDateBR(item.dataISO)}</Text>
+        </View>
+
+        <View style={styles.card}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.clienteNome}>{item.clienteNome}</Text>
+            <View
+              style={[
+                styles.badge,
+                item.statusPagamento === 'Parcelado (Em aberto)'
+                  ? styles.badgeYellow
+                  : styles.badgeGreen,
+              ]}
+            >
+              <Text style={styles.badgeText}>{item.statusPagamento}</Text>
+            </View>
+          </View>
+
+          <Text style={[styles.sectionMiniTitle, { marginTop: 12 }]}>
+            Itens do Pedido
+          </Text>
+          <View style={styles.itensList}>
+            {(item.itens || []).map((prod, index) => {
+              const isBrinde = prod.isBrinde || Number(prod.valorUnitario) === 0;
+              const valorLinha =
+                (Number(prod.valorUnitario) || 0) * (Number(prod.quantidade) || 0);
+              return (
+                <View key={index} style={styles.detalheItemRow}>
+                  <Text style={[styles.itemLine, { flex: 1, paddingRight: 8 }]}>
+                    • {prod.quantidade}x {prod.nome}
+                    {prod.medidasCor ? ` (${prod.medidasCor})` : ''}
+                    {isBrinde ? '  [BRINDE]' : ''}
+                  </Text>
+                  <Text style={styles.detalheItemValor}>
+                    {isBrinde ? 'R$ 0,00' : formatCurrency(valorLinha)}
+                  </Text>
+                </View>
+              );
+            })}
+            {Number(item.desconto) > 0 && (
+              <Text style={styles.descontoTagLine}>
+                Desconto aplicado: - {formatCurrency(item.desconto)}
+              </Text>
+            )}
+          </View>
+
+          {Platform.OS === 'web' && (
+            <View style={styles.fotoEntregaBox}>
+              {item.fotoEntregaUrl ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    setFotoModalUrl(item.fotoEntregaUrl);
+                    setFotoModalTitulo(`Comprovante • ${item.codigo} (${item.clienteNome})`);
+                  }}
+                >
+                  <Image
+                    source={{ uri: item.fotoEntregaUrl }}
+                    style={styles.fotoEntregaThumb}
+                    resizeMode="cover"
+                  />
+                </TouchableOpacity>
+              ) : (
+                <View style={styles.fotoEntregaPlaceholder}>
+                  <Ionicons name="camera-outline" size={20} color="#6B7280" />
+                </View>
+              )}
+
+              <View style={{ flex: 1 }}>
+                <Text style={styles.fotoEntregaLabel}>
+                  {item.fotoEntregaUrl ? 'Prova de entrega anexada' : 'Foto de entrega (opcional)'}
+                </Text>
+                {enviandoEstaFoto ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                    <ActivityIndicator size="small" color="#1E5631" />
+                    <Text style={styles.subInfo}>Enviando foto...</Text>
+                  </View>
+                ) : (
+                  <View style={styles.fotoEntregaBtns}>
+                    <TouchableOpacity
+                      style={[styles.btnFotoMini, styles.btnFotoCamera]}
+                      onPress={() => abrirCameraPedido(item)}
+                    >
+                      <Ionicons name="camera-outline" size={14} color="#FFF" />
+                      <Text style={styles.btnFotoCameraText}>
+                        {item.fotoEntregaUrl ? 'Refazer' : 'Tirar Foto'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.btnFotoMini}
+                      onPress={() => abrirGaleriaPedido(item)}
+                    >
+                      <Ionicons name="image-outline" size={14} color="#1E5631" />
+                      <Text style={styles.btnFotoMiniText}>Galeria</Text>
+                    </TouchableOpacity>
+
+                    {item.fotoEntregaUrl ? (
+                      <TouchableOpacity
+                        style={styles.btnFotoMini}
+                        onPress={() => {
+                          setFotoModalUrl(item.fotoEntregaUrl);
+                          setFotoModalTitulo(`Comprovante • ${item.codigo} (${item.clienteNome})`);
+                        }}
+                      >
+                        <Ionicons name="expand-outline" size={14} color="#1E5631" />
+                        <Text style={styles.btnFotoMiniText}>Ver</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                )}
+              </View>
+            </View>
+          )}
+
+          {parcelasDoPedido.length > 0 && (
+            <View style={styles.parcelasPedidoBox}>
+              <Text style={styles.parcelasPedidoTitle}>
+                Parcelas ({parcelasDoPedido.filter((p) => p.paga).length}/
+                {parcelasDoPedido.length} pagas)
+              </Text>
+              {parcelasDoPedido.map((parc) => {
+                const atrasada = !parc.paga && parc.vencimentoISO < hojeISO;
+                return (
+                  <View key={parc.id} style={styles.parcelaPedidoRow}>
+                    <View style={{ flex: 1, paddingRight: 8 }}>
+                      <Text style={styles.parcelaPedidoLinha}>
+                        {parc.numeroParcela}/{parc.totalParcelas} •{' '}
+                        {formatCurrency(parc.valor)}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.parcelaPedidoMeta,
+                          atrasada && { color: '#D90429', fontWeight: '600' },
+                        ]}
+                      >
+                        Prazo: {formatDateBR(parc.vencimentoISO)}
+                        {parc.paga && parc.dataPagamentoISO
+                          ? `  •  Pago em: ${formatDateBR(parc.dataPagamentoISO)}`
+                          : atrasada
+                          ? '  •  ATRASADA'
+                          : '  •  Em aberto'}
+                      </Text>
+                    </View>
+
+                    {parc.paga ? (
+                      <TouchableOpacity
+                        style={styles.btnEstornarMini}
+                        onPress={() => confirmarCancelamentoPagamento(parc)}
+                      >
+                        <Ionicons
+                          name="arrow-undo-outline"
+                          size={13}
+                          color="#D90429"
+                        />
+                        <Text style={styles.btnEstornarMiniText}>Estornar</Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <TouchableOpacity
+                        style={styles.btnPagarMini}
+                        onPress={() => confirmarPagamento(parc)}
+                      >
+                        <Ionicons
+                          name="checkmark-outline"
+                          size={13}
+                          color="#FFF"
+                        />
+                        <Text style={styles.btnPagarMiniText}>Pagar</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                );
+              })}
+            </View>
+          )}
+
+          <View style={styles.detalheResumoBox}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.subInfo}>Forma de pagamento:</Text>
+              <Text style={styles.detalheResumoVal}>{item.formaPagamento}</Text>
+            </View>
+            {Number(item.desconto) > 0 && (
+              <>
+                <View style={[styles.rowBetween, { marginTop: 4 }]}>
+                  <Text style={styles.subInfo}>Subtotal:</Text>
+                  <Text style={styles.subInfo}>{formatCurrency(subtotal)}</Text>
+                </View>
+                <View style={[styles.rowBetween, { marginTop: 2 }]}>
+                  <Text style={[styles.subInfo, { color: '#B45309' }]}>Desconto:</Text>
+                  <Text style={[styles.subInfo, { color: '#B45309', fontWeight: '600' }]}>
+                    - {formatCurrency(item.desconto)}
+                  </Text>
+                </View>
+              </>
+            )}
+            <View style={[styles.rowBetween, { marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#D1E7D8' }]}>
+              <Text style={styles.novoTotalLabel}>Total:</Text>
+              <Text style={styles.valorParcela}>{formatCurrency(item.total)}</Text>
+            </View>
+          </View>
+
+          <View style={styles.detalheActionsRow}>
+            <TouchableOpacity
+              style={styles.btnDetalheEditar}
+              onPress={() => abrirEdicaoPedido(item)}
+            >
+              <Ionicons name="create-outline" size={16} color="#1E5631" />
+              <Text style={styles.btnDetalheEditarText}>Editar</Text>
+            </TouchableOpacity>
+
             <TouchableOpacity
               style={styles.btnWhatsRecibo}
               onPress={() => compartilharReciboWhatsApp(item)}
             >
-              <Ionicons name="logo-whatsapp" size={14} color="#FFF" />
+              <Ionicons name="logo-whatsapp" size={16} color="#FFF" />
               <Text style={styles.btnWhatsReciboText}>Recibo</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.btnDetalheExcluir}
+              onPress={() => confirmarExclusaoPedido(item)}
+            >
+              <Ionicons name="trash-outline" size={16} color="#D90429" />
+              <Text style={styles.btnDetalheExcluirText}>Excluir</Text>
             </TouchableOpacity>
           </View>
         </View>
-      </View>
+      </ScrollView>
     );
   };
 
@@ -1021,6 +1160,10 @@ export default function PedidosAgendaScreen() {
         </>
       )}
 
+      {pedidoDetalhe ? (
+        renderDetalhePedido()
+      ) : (
+        <>
       <View style={styles.tabSwitch}>
         <TouchableOpacity
           style={[styles.switchBtn, abaAtiva === 'AGENDA' && styles.switchBtnActive]}
@@ -1291,6 +1434,9 @@ export default function PedidosAgendaScreen() {
             ))
           )}
         </ScrollView>
+      )}
+
+        </>
       )}
 
       {/* Modal: Visualizar Foto de Entrega */}
@@ -2168,5 +2314,108 @@ const styles = StyleSheet.create({
   },
   descontoBox: {
     marginTop: 12,
+  },
+  compactMetaRow: {
+    marginTop: 4,
+  },
+  verDetalhesHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  verDetalhesText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#1E5631',
+  },
+  detalheHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  btnVoltar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#E8F3EE',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  btnVoltarText: {
+    color: '#1E5631',
+    fontWeight: 'bold',
+    fontSize: 13,
+  },
+  detalheHeaderTitle: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#1E5631',
+  },
+  detalheItemRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 4,
+  },
+  detalheItemValor: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#1F2937',
+  },
+  detalheResumoBox: {
+    backgroundColor: '#F4F8F5',
+    borderRadius: 10,
+    padding: 12,
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: '#D1E7D8',
+  },
+  detalheResumoVal: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#1F2937',
+  },
+  detalheActionsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 14,
+  },
+  btnDetalheEditar: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: '#E8F3EE',
+    borderWidth: 1,
+    borderColor: '#1E5631',
+    paddingVertical: 9,
+    borderRadius: 8,
+  },
+  btnDetalheEditarText: {
+    color: '#1E5631',
+    fontWeight: 'bold',
+    fontSize: 13,
+  },
+  btnDetalheExcluir: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+    paddingVertical: 9,
+    borderRadius: 8,
+  },
+  btnDetalheExcluirText: {
+    color: '#D90429',
+    fontWeight: 'bold',
+    fontSize: 13,
   },
 });
