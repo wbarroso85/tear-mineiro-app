@@ -13,6 +13,8 @@ import {
   Modal,
   ActivityIndicator,
   KeyboardAvoidingView,
+  Linking,
+  Share,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as FileSystem from 'expo-file-system';
@@ -85,6 +87,7 @@ const comprimirImagemWeb = (file, maxWidth = 1000, quality = 0.78) => {
 export default function PedidosAgendaScreen() {
   const {
     produtos,
+    clientes,
     pedidos,
     parcelas,
     marcarParcelaComoPaga,
@@ -116,6 +119,7 @@ export default function PedidosAgendaScreen() {
   // Estados do modal de edição de pedido
   const [pedidoEmEdicao, setPedidoEmEdicao] = useState(null);
   const [itensEdicao, setItensEdicao] = useState([]);
+  const [descontoEdicao, setDescontoEdicao] = useState('');
   const [formaEdicao, setFormaEdicao] = useState('Pix');
   const [numParcelasEdicao, setNumParcelasEdicao] = useState('2');
   const [dataPrimeiraParcelaBR, setDataPrimeiraParcelaBR] = useState(getTodayBR());
@@ -216,6 +220,101 @@ export default function PedidosAgendaScreen() {
     }
   };
 
+  const parseValorBR = (val) => {
+    if (typeof val === 'number') return val;
+    if (!val) return 0;
+    const limpo = String(val).replace(/\./g, '').replace(',', '.');
+    return Math.max(0, parseFloat(limpo) || 0);
+  };
+
+  // --- Recibo de Venda (WhatsApp) ---
+  const gerarTextoRecibo = (pedido) => {
+    const linhasItens = (pedido.itens || []).map((prod) => {
+      const subtotalItem = (Number(prod.valorUnitario) || 0) * (Number(prod.quantidade) || 0);
+      const sufixoBrinde = prod.isBrinde || Number(prod.valorUnitario) === 0 ? ' (BRINDE)' : '';
+      const valorTexto = prod.isBrinde || Number(prod.valorUnitario) === 0
+        ? 'R$ 0,00'
+        : formatCurrency(subtotalItem);
+      const detalhes = prod.medidasCor ? ` (${prod.medidasCor})` : '';
+      return `• ${prod.quantidade}x ${prod.nome}${detalhes}${sufixoBrinde} - ${valorTexto}`;
+    });
+
+    const subtotal = (pedido.itens || []).reduce(
+      (acc, i) => acc + (i.isBrinde ? 0 : (Number(i.valorUnitario) || 0)) * (Number(i.quantidade) || 0),
+      0
+    );
+    const descontoVal = Number(pedido.desconto) || 0;
+
+    const parcelasDoPedido = parcelas
+      .filter((p) => p.pedidoId === pedido.id)
+      .sort((a, b) => a.numeroParcela - b.numeroParcela);
+
+    let blocoPagamento = `Pagamento: ${pedido.formaPagamento}\nStatus: ${pedido.statusPagamento}`;
+    if (parcelasDoPedido.length > 0) {
+      const linhasParc = parcelasDoPedido.map((p) => {
+        const statusP = p.paga
+          ? `Pago em ${formatDateBR(p.dataPagamentoISO)}`
+          : 'Em aberto';
+        return `  - ${p.numeroParcela}/${p.totalParcelas}: ${formatCurrency(p.valor)} (Venc. ${formatDateBR(p.vencimentoISO)}) [${statusP}]`;
+      });
+      blocoPagamento += `\n\nParcelas:\n${linhasParc.join('\n')}`;
+    }
+
+    const linhas = [
+      `*RECIBO DE VENDA - TEAR MINEIRO*`,
+      `Pedido: ${pedido.codigo}`,
+      `Data: ${formatDateBR(pedido.dataISO)}`,
+      `Cliente: ${pedido.clienteNome}`,
+      ``,
+      `*Itens:*`,
+      ...linhasItens,
+      ``,
+    ];
+
+    if (descontoVal > 0) {
+      linhas.push(`Subtotal: ${formatCurrency(subtotal)}`);
+      linhas.push(`Desconto: - ${formatCurrency(descontoVal)}`);
+    }
+
+    linhas.push(`*Total: ${formatCurrency(pedido.total)}*`);
+    linhas.push(``);
+    linhas.push(blocoPagamento);
+    linhas.push(``);
+    linhas.push(`Obrigado pela preferência!`);
+
+    return linhas.join('\n');
+  };
+
+  const compartilharReciboWhatsApp = async (pedido) => {
+    const mensagem = gerarTextoRecibo(pedido);
+    const clienteObj = (clientes || []).find((c) => c.id === pedido.clienteId);
+    const telefoneLimpo = String(clienteObj?.telefone || '').replace(/\D/g, '');
+    const numeroWhats = telefoneLimpo
+      ? telefoneLimpo.startsWith('55')
+        ? telefoneLimpo
+        : `55${telefoneLimpo}`
+      : '';
+
+    const urlWhats = numeroWhats
+      ? `https://wa.me/${numeroWhats}?text=${encodeURIComponent(mensagem)}`
+      : `https://wa.me/?text=${encodeURIComponent(mensagem)}`;
+
+    try {
+      if (Platform.OS === 'web') {
+        window.open(urlWhats, '_blank');
+        return;
+      }
+      const podeAbrir = await Linking.canOpenURL(urlWhats);
+      if (podeAbrir) {
+        await Linking.openURL(urlWhats);
+      } else {
+        await Share.share({ message: mensagem });
+      }
+    } catch (err) {
+      Alert.alert('Erro ao compartilhar', 'Não foi possível abrir o WhatsApp.');
+    }
+  };
+
   // --- Lógica de Edição de Pedido ---
   const abrirEdicaoPedido = (pedido) => {
     const parcelasDoPedido = parcelas
@@ -223,7 +322,18 @@ export default function PedidosAgendaScreen() {
       .sort((a, b) => a.numeroParcela - b.numeroParcela);
 
     setPedidoEmEdicao(pedido);
-    setItensEdicao((pedido.itens || []).map((i) => ({ ...i })));
+    setItensEdicao(
+      (pedido.itens || []).map((i, idx) => ({
+        ...i,
+        linhaId: i.linhaId || `${i.produtoId}-${i.isBrinde ? 'brinde' : 'normal'}-${idx}`,
+        isBrinde: Boolean(i.isBrinde || Number(i.valorUnitario) === 0),
+      }))
+    );
+    setDescontoEdicao(
+      pedido.desconto && Number(pedido.desconto) > 0
+        ? String(Number(pedido.desconto).toFixed(2)).replace('.', ',')
+        : ''
+    );
     setFormaEdicao(pedido.formaPagamento || 'Pix');
     setNumParcelasEdicao(
       parcelasDoPedido.length > 0 ? String(parcelasDoPedido.length) : '2'
@@ -240,6 +350,7 @@ export default function PedidosAgendaScreen() {
   const fecharEdicaoPedido = () => {
     setPedidoEmEdicao(null);
     setItensEdicao([]);
+    setDescontoEdicao('');
     setBuscaProdutoEdicao('');
     setMostrarListaProdutos(false);
     setSalvandoEdicao(false);
@@ -254,14 +365,23 @@ export default function PedidosAgendaScreen() {
     return emEstoque + qtdNoPedidoOriginal;
   };
 
-  const alterarQuantidadeItemEdicao = (produtoId, delta) => {
+  const getQtdTotalNoPedidoEdicao = (produtoId) => {
+    return itensEdicao
+      .filter((i) => i.produtoId === produtoId)
+      .reduce((acc, i) => acc + (Number(i.quantidade) || 0), 0);
+  };
+
+  const alterarQuantidadeItemEdicao = (linhaId, delta) => {
     setItensEdicao((prev) =>
       prev.map((item) => {
-        if (item.produtoId !== produtoId) return item;
-        const maxDisponivel = getEstoqueDisponivelParaEdicao(produtoId);
+        if (item.linhaId !== linhaId) return item;
+        const maxDisponivel = getEstoqueDisponivelParaEdicao(item.produtoId);
+        const totalAtualDoProduto = prev
+          .filter((i) => i.produtoId === item.produtoId)
+          .reduce((acc, i) => acc + (Number(i.quantidade) || 0), 0);
         const novaQtd = item.quantidade + delta;
         if (novaQtd < 1) return item;
-        if (delta > 0 && novaQtd > maxDisponivel) {
+        if (delta > 0 && totalAtualDoProduto + delta > maxDisponivel) {
           Alert.alert(
             'Limite de estoque',
             `Há apenas ${maxDisponivel} un. disponíveis para ${item.nome} (estoque atual + reservado neste pedido).`
@@ -273,56 +393,113 @@ export default function PedidosAgendaScreen() {
     );
   };
 
-  const removerItemEdicao = (produtoId) => {
-    setItensEdicao((prev) => prev.filter((item) => item.produtoId !== produtoId));
+  const separarUmComoBrinde = (linhaId) => {
+    setItensEdicao((prev) => {
+      const alvo = prev.find((i) => i.linhaId === linhaId);
+      if (!alvo || alvo.isBrinde) return prev;
+
+      if (alvo.quantidade === 1) {
+        return prev.map((i) =>
+          i.linhaId === linhaId ? { ...i, isBrinde: true, valorUnitario: 0 } : i
+        );
+      }
+
+      const jaTemBrinde = prev.find(
+        (i) => i.produtoId === alvo.produtoId && i.isBrinde
+      );
+
+      return prev
+        .map((i) =>
+          i.linhaId === linhaId ? { ...i, quantidade: i.quantidade - 1 } : i
+        )
+        .concat(
+          jaTemBrinde
+            ? []
+            : [
+                {
+                  linhaId: `${alvo.produtoId}-brinde-${Date.now()}`,
+                  produtoId: alvo.produtoId,
+                  codigo: alvo.codigo,
+                  nome: alvo.nome,
+                  medidasCor: alvo.medidasCor || '',
+                  quantidade: 1,
+                  valorUnitario: 0,
+                  isBrinde: true,
+                },
+              ]
+        )
+        .map((i) =>
+          jaTemBrinde && i.linhaId === jaTemBrinde.linhaId
+            ? { ...i, quantidade: i.quantidade + 1 }
+            : i
+        );
+    });
+  };
+
+  const removerItemEdicao = (linhaId) => {
+    setItensEdicao((prev) => prev.filter((item) => item.linhaId !== linhaId));
   };
 
   const adicionarProdutoNaEdicao = (produto) => {
     const maxDisponivel = getEstoqueDisponivelParaEdicao(produto.id);
-    const existente = itensEdicao.find((i) => i.produtoId === produto.id);
+    const totalAtualDoProduto = getQtdTotalNoPedidoEdicao(produto.id);
 
-    if (existente) {
-      if (existente.quantidade + 1 > maxDisponivel) {
-        Alert.alert(
-          'Limite de estoque',
-          `Sem mais unidades disponíveis de ${produto.nome}.`
-        );
-        return;
-      }
-      setItensEdicao((prev) =>
-        prev.map((i) =>
-          i.produtoId === produto.id ? { ...i, quantidade: i.quantidade + 1 } : i
-        )
+    if (totalAtualDoProduto + 1 > maxDisponivel) {
+      Alert.alert(
+        'Limite de estoque',
+        `Sem mais unidades disponíveis de ${produto.nome}.`
       );
       return;
     }
 
-    if (maxDisponivel < 1) {
-      Alert.alert('Sem estoque', `${produto.nome} está com estoque zerado.`);
+    const existenteNormal = itensEdicao.find(
+      (i) => i.produtoId === produto.id && !i.isBrinde
+    );
+
+    if (existenteNormal) {
+      setItensEdicao((prev) =>
+        prev.map((i) =>
+          i.linhaId === existenteNormal.linhaId
+            ? { ...i, quantidade: i.quantidade + 1 }
+            : i
+        )
+      );
+      setMostrarListaProdutos(false);
+      setBuscaProdutoEdicao('');
       return;
     }
 
     setItensEdicao((prev) => [
       ...prev,
       {
+        linhaId: `${produto.id}-normal-${Date.now()}`,
         produtoId: produto.id,
         codigo: produto.codigo,
         nome: produto.nome,
         medidasCor: produto.medidasCor || '',
         quantidade: 1,
         valorUnitario: Number(produto.valorVenda) || 0,
+        isBrinde: false,
       },
     ]);
     setMostrarListaProdutos(false);
     setBuscaProdutoEdicao('');
   };
 
-  const totalEdicao = useMemo(() => {
+  const subtotalEdicao = useMemo(() => {
     return itensEdicao.reduce(
-      (acc, i) => acc + (Number(i.valorUnitario) || 0) * (Number(i.quantidade) || 0),
+      (acc, i) => acc + (i.isBrinde ? 0 : Number(i.valorUnitario) || 0) * (Number(i.quantidade) || 0),
       0
     );
   }, [itensEdicao]);
+
+  const descontoEdicaoNum = useMemo(() => {
+    return Math.min(subtotalEdicao, parseValorBR(descontoEdicao));
+  }, [subtotalEdicao, descontoEdicao]);
+
+  const totalEdicao = useMemo(() => {
+    return Math.max(0, subtotalEdicao - descontoEdicaoNum);
+  }, [subtotalEdicao, descontoEdicaoNum]);
 
   const temParcelaPagaNoPedido = useMemo(() => {
     if (!pedidoEmEdicao) return false;
@@ -370,6 +547,7 @@ export default function PedidosAgendaScreen() {
       await updatePedido({
         pedidoId: pedidoEmEdicao.id,
         itensAtualizados: itensEdicao,
+        desconto: descontoEdicaoNum,
         formaPagamento: formaEdicao,
         numParcelas: parseInt(numParcelasEdicao, 10) || 1,
         dataPrimeiraParcelaISO: dataISOParcela,
@@ -651,9 +829,16 @@ export default function PedidosAgendaScreen() {
         <View style={styles.itensList}>
           {item.itens.map((prod, index) => (
             <Text key={index} style={styles.itemLine}>
-              • {prod.quantidade}x {prod.nome} ({prod.medidasCor})
+              • {prod.quantidade}x {prod.nome}
+              {prod.medidasCor ? ` (${prod.medidasCor})` : ''}
+              {prod.isBrinde || Number(prod.valorUnitario) === 0 ? '  [BRINDE]' : ''}
             </Text>
           ))}
+          {Number(item.desconto) > 0 && (
+            <Text style={styles.descontoTagLine}>
+              Desconto aplicado: - {formatCurrency(item.desconto)}
+            </Text>
+          )}
         </View>
 
         {Platform.OS === 'web' && (
@@ -790,15 +975,24 @@ export default function PedidosAgendaScreen() {
             <Text style={styles.subInfo}>{item.formaPagamento}</Text>
             <Text style={styles.valorParcela}>{formatCurrency(item.total)}</Text>
           </View>
-          <View
-            style={[
-              styles.badge,
-              item.statusPagamento === 'Parcelado (Em aberto)'
-                ? styles.badgeYellow
-                : styles.badgeGreen,
-            ]}
-          >
-            <Text style={styles.badgeText}>{item.statusPagamento}</Text>
+          <View style={{ alignItems: 'flex-end', gap: 6 }}>
+            <View
+              style={[
+                styles.badge,
+                item.statusPagamento === 'Parcelado (Em aberto)'
+                  ? styles.badgeYellow
+                  : styles.badgeGreen,
+              ]}
+            >
+              <Text style={styles.badgeText}>{item.statusPagamento}</Text>
+            </View>
+            <TouchableOpacity
+              style={styles.btnWhatsRecibo}
+              onPress={() => compartilharReciboWhatsApp(item)}
+            >
+              <Ionicons name="logo-whatsapp" size={14} color="#FFF" />
+              <Text style={styles.btnWhatsReciboText}>Recibo</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </View>
@@ -1169,32 +1363,57 @@ export default function PedidosAgendaScreen() {
                 </Text>
               ) : (
                 itensEdicao.map((item) => (
-                  <View key={item.produtoId} style={styles.editItemRow}>
+                  <View
+                    key={item.linhaId}
+                    style={[
+                      styles.editItemRow,
+                      item.isBrinde && styles.editItemRowBrinde,
+                    ]}
+                  >
                     <View style={{ flex: 1, paddingRight: 8 }}>
-                      <Text style={styles.editItemNome}>{item.nome}</Text>
-                      <Text style={styles.editItemSub}>
-                        {formatCurrency(item.valorUnitario)} un. • Subtotal:{' '}
-                        {formatCurrency(item.valorUnitario * item.quantidade)}
+                      <Text style={styles.editItemNome}>
+                        {item.nome}
+                        {item.isBrinde ? '  🎁 BRINDE' : ''}
                       </Text>
+                      <Text style={styles.editItemSub}>
+                        {item.isBrinde
+                          ? 'Saiu como brinde (R$ 0,00)'
+                          : `${formatCurrency(item.valorUnitario)} un. • Subtotal: ${formatCurrency(
+                              item.valorUnitario * item.quantidade
+                            )}`}
+                      </Text>
+                      {!item.isBrinde && (
+                        <TouchableOpacity
+                          style={styles.btnBrindeMini}
+                          onPress={() => separarUmComoBrinde(item.linhaId)}
+                        >
+                          <Ionicons name="gift-outline" size={13} color="#B45309" />
+                          <Text style={styles.btnBrindeMiniText}>
+                            {item.quantidade > 1
+                              ? 'Dar 1 de brinde'
+                              : 'Marcar como brinde'}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
 
                     <View style={styles.qtyControls}>
                       <TouchableOpacity
                         style={styles.qtyBtn}
-                        onPress={() => alterarQuantidadeItemEdicao(item.produtoId, -1)}
+                        onPress={() => alterarQuantidadeItemEdicao(item.linhaId, -1)}
                       >
                         <Ionicons name="remove" size={16} color="#1E5631" />
                       </TouchableOpacity>
                       <Text style={styles.qtyText}>{item.quantidade}</Text>
                       <TouchableOpacity
                         style={styles.qtyBtn}
-                        onPress={() => alterarQuantidadeItemEdicao(item.produtoId, 1)}
+                        onPress={() => alterarQuantidadeItemEdicao(item.linhaId, 1)}
                       >
                         <Ionicons name="add" size={16} color="#1E5631" />
                       </TouchableOpacity>
                       <TouchableOpacity
                         style={styles.removeItemBtn}
-                        onPress={() => removerItemEdicao(item.produtoId)}
+                        onPress={() => removerItemEdicao(item.linhaId)}
                       >
                         <Ionicons name="trash-outline" size={16} color="#D90429" />
                       </TouchableOpacity>
@@ -1309,13 +1528,36 @@ export default function PedidosAgendaScreen() {
                 </View>
               )}
 
+              <View style={styles.descontoBox}>
+                <Text style={styles.inputLabel}>
+                  Desconto final (R$) — para arredondar
+                </Text>
+                <TextInput
+                  style={[styles.input, { marginBottom: 0 }]}
+                  placeholder="Ex.: 7,50"
+                  keyboardType="decimal-pad"
+                  value={descontoEdicao}
+                  onChangeText={setDescontoEdicao}
+                />
+              </View>
+
               <View style={styles.resumoTotalBox}>
                 <View style={styles.rowBetween}>
-                  <Text style={styles.subInfo}>Total anterior:</Text>
+                  <Text style={styles.subInfo}>Subtotal dos itens:</Text>
                   <Text style={styles.subInfo}>
-                    {formatCurrency(pedidoEmEdicao?.total || 0)}
+                    {formatCurrency(subtotalEdicao)}
                   </Text>
                 </View>
+                {descontoEdicaoNum > 0 && (
+                  <View style={[styles.rowBetween, { marginTop: 2 }]}>
+                    <Text style={[styles.subInfo, { color: '#B45309' }]}>
+                      Desconto final:
+                    </Text>
+                    <Text style={[styles.subInfo, { color: '#B45309', fontWeight: '600' }]}>
+                      - {formatCurrency(descontoEdicaoNum)}
+                    </Text>
+                  </View>
+                )}
                 <View style={[styles.rowBetween, { marginTop: 4 }]}>
                   <Text style={styles.novoTotalLabel}>Novo total:</Text>
                   <Text style={styles.novoTotalValor}>
@@ -1883,5 +2125,48 @@ const styles = StyleSheet.create({
   },
   statusChipTextAtivo: {
     color: '#FFF',
+  },
+  descontoTagLine: {
+    fontSize: 12,
+    color: '#B45309',
+    fontWeight: '600',
+    marginTop: 4,
+  },
+  btnWhatsRecibo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#25D366',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  btnWhatsReciboText: {
+    color: '#FFF',
+    fontWeight: 'bold',
+    fontSize: 12,
+  },
+  editItemRowBrinde: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FDE68A',
+  },
+  btnBrindeMini: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    alignSelf: 'flex-start',
+    backgroundColor: '#FEF3C7',
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    marginTop: 6,
+  },
+  btnBrindeMiniText: {
+    fontSize: 11,
+    fontWeight: 'bold',
+    color: '#B45309',
+  },
+  descontoBox: {
+    marginTop: 12,
   },
 });

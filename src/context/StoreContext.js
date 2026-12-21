@@ -41,6 +41,7 @@ export function StoreProvider({ children }) {
     formaPagamento: row.forma_pagamento,
     statusPagamento: row.status_pagamento,
     total: Number(row.total) || 0,
+    desconto: Number(row.desconto) || 0,
     itens: Array.isArray(row.itens) ? row.itens : [],
     fotoEntregaUrl: row.foto_entrega_url || '',
   });
@@ -338,6 +339,7 @@ export function StoreProvider({ children }) {
   const updatePedido = async ({
     pedidoId,
     itensAtualizados,
+    desconto = 0,
     formaPagamento,
     numParcelas,
     dataPrimeiraParcelaISO,
@@ -350,12 +352,14 @@ export function StoreProvider({ children }) {
 
     const itensAntigos = Array.isArray(pedidoAlvo.itens) ? pedidoAlvo.itens : [];
     const itensNovos = (itensAtualizados || []).map((i) => ({
+      linhaId: i.linhaId || `${i.produtoId}-${i.isBrinde ? 'brinde' : 'normal'}`,
       produtoId: i.produtoId,
       codigo: i.codigo,
       nome: i.nome,
       medidasCor: i.medidasCor || '',
       quantidade: Math.max(1, parseInt(i.quantidade, 10) || 1),
-      valorUnitario: Number(i.valorUnitario) || 0,
+      valorUnitario: i.isBrinde ? 0 : Math.max(0, Number(i.valorUnitario) || 0),
+      isBrinde: Boolean(i.isBrinde),
     }));
 
     // Calcula diferença de estoque por produto (qtdNova - qtdAntiga)
@@ -389,11 +393,12 @@ export function StoreProvider({ children }) {
       }
     }
 
-    const novoTotal = Number(
-      itensNovos
-        .reduce((acc, item) => acc + item.valorUnitario * item.quantidade, 0)
-        .toFixed(2)
+    const subtotal = itensNovos.reduce(
+      (acc, item) => acc + item.valorUnitario * item.quantidade,
+      0
     );
+    const descontoFinal = Math.max(0, Math.min(subtotal, parseValorBR(desconto)));
+    const novoTotal = Number(Math.max(0, subtotal - descontoFinal).toFixed(2));
 
     const formaFinal = formaPagamento || pedidoAlvo.formaPagamento;
     const isParcelado = formaFinal === 'Parcelado/Crediário';
@@ -411,6 +416,7 @@ export function StoreProvider({ children }) {
       .update({
         itens: itensNovos,
         total: novoTotal,
+        desconto: descontoFinal,
         forma_pagamento: formaFinal,
         status_pagamento: novoStatus,
       })
@@ -494,6 +500,7 @@ export function StoreProvider({ children }) {
   const registrarVenda = async ({
     cliente,
     itensCarrinho,
+    desconto = 0,
     formaPagamento,
     numParcelas,
     dataPrimeiraParcelaISO,
@@ -504,21 +511,26 @@ export function StoreProvider({ children }) {
     const codigoPedido = `PED-${String(pedidos.length + 1).padStart(3, '0')}`;
     const dataHojeISO = agora.toISOString().split('T')[0];
 
-    const totalVenda = itensCarrinho.reduce(
-      (acc, item) => acc + (Number(item.valorUnitario) || 0) * item.quantidade,
+    const subtotalVenda = itensCarrinho.reduce(
+      (acc, item) =>
+        acc + (item.isBrinde ? 0 : (Number(item.valorUnitario) || 0)) * item.quantidade,
       0
     );
+    const descontoFinal = Math.max(0, Math.min(subtotalVenda, parseValorBR(desconto)));
+    const totalVenda = Number(Math.max(0, subtotalVenda - descontoFinal).toFixed(2));
 
     const isParcelado = formaPagamento === 'Parcelado/Crediário';
     const statusPagamento = isParcelado ? 'Parcelado (Em aberto)' : 'Pago';
 
     const itensResumo = itensCarrinho.map((i) => ({
+      linhaId: i.linhaId || `${i.produtoId}-${i.isBrinde ? 'brinde' : 'normal'}`,
       produtoId: i.produtoId,
       codigo: i.codigo,
       nome: i.nome,
       medidasCor: i.medidasCor,
       quantidade: i.quantidade,
-      valorUnitario: Number(i.valorUnitario) || 0,
+      valorUnitario: i.isBrinde ? 0 : Number(i.valorUnitario) || 0,
+      isBrinde: Boolean(i.isBrinde),
     }));
 
     const pedidoDB = {
@@ -530,6 +542,7 @@ export function StoreProvider({ children }) {
       forma_pagamento: formaPagamento,
       status_pagamento: statusPagamento,
       total: totalVenda,
+      desconto: descontoFinal,
       itens: itensResumo,
       foto_entrega_url: (fotoEntregaUrl || '').trim() || null,
     };
@@ -540,14 +553,19 @@ export function StoreProvider({ children }) {
       throw errPedido;
     }
 
+    const mapaBaixa = {};
     for (const item of itensCarrinho) {
-      const prodAtual = produtos.find((p) => p.id === item.produtoId);
+      if (!item.produtoId) continue;
+      mapaBaixa[item.produtoId] = (mapaBaixa[item.produtoId] || 0) + (Number(item.quantidade) || 0);
+    }
+    for (const [prodId, qtdBaixar] of Object.entries(mapaBaixa)) {
+      const prodAtual = produtos.find((p) => p.id === prodId);
       if (prodAtual) {
-        const novaQtd = Math.max(0, prodAtual.quantidade - item.quantidade);
+        const novaQtd = Math.max(0, prodAtual.quantidade - qtdBaixar);
         await supabase
           .from('produtos')
           .update({ quantidade: novaQtd })
-          .eq('id', item.produtoId);
+          .eq('id', prodId);
       }
     }
 
