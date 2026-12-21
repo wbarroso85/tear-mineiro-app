@@ -629,6 +629,41 @@ export function StoreProvider({ children }) {
     }
   };
 
+  const cancelarPagamentoParcela = async (parcelaId) => {
+    const parcelaAlvo = parcelas.find((p) => p.id === parcelaId);
+    if (!parcelaAlvo) return;
+
+    const { error } = await supabase
+      .from('parcelas')
+      .update({ paga: false, data_pagamento_iso: null })
+      .eq('id', parcelaId);
+
+    if (error) {
+      Alert.alert('Erro ao estornar pagamento', error.message);
+      return;
+    }
+
+    const parcelasAtualizadas = parcelas.map((p) =>
+      p.id === parcelaId ? { ...p, paga: false, dataPagamentoISO: null } : p
+    );
+    setParcelas(parcelasAtualizadas);
+
+    const { error: errPed } = await supabase
+      .from('pedidos')
+      .update({ status_pagamento: 'Parcelado (Em aberto)' })
+      .eq('id', parcelaAlvo.pedidoId);
+
+    if (!errPed) {
+      setPedidos((prev) =>
+        prev.map((ped) =>
+          ped.id === parcelaAlvo.pedidoId
+            ? { ...ped, statusPagamento: 'Parcelado (Em aberto)' }
+            : ped
+        )
+      );
+    }
+  };
+
   return (
     <StoreContext.Provider
       value={{
@@ -651,6 +686,7 @@ export function StoreProvider({ children }) {
         updatePedidoFotoEntrega,
         registrarVenda,
         marcarParcelaComoPaga,
+        cancelarPagamentoParcela,
       }}
     >
       {children}

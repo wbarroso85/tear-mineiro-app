@@ -88,6 +88,7 @@ export default function PedidosAgendaScreen() {
     pedidos,
     parcelas,
     marcarParcelaComoPaga,
+    cancelarPagamentoParcela,
     deletePedido,
     updatePedido,
     updatePedidoFotoEntrega,
@@ -352,6 +353,28 @@ export default function PedidosAgendaScreen() {
     ]);
   };
 
+  const confirmarCancelamentoPagamento = (parcela) => {
+    const mensagem = `Cancelar/estornar o pagamento da parcela ${parcela.numeroParcela}/${parcela.totalParcelas} de ${parcela.clienteNome} (${formatCurrency(
+      parcela.valor
+    )})?\n\nA parcela voltará a ficar em aberto na aba Parcelas.`;
+
+    if (Platform.OS === 'web') {
+      if (window.confirm(mensagem)) {
+        cancelarPagamentoParcela(parcela.id);
+      }
+      return;
+    }
+
+    Alert.alert('Estornar Pagamento', mensagem, [
+      { text: 'Voltar', style: 'cancel' },
+      {
+        text: 'Confirmar Estorno',
+        style: 'destructive',
+        onPress: () => cancelarPagamentoParcela(parcela.id),
+      },
+    ]);
+  };
+
   const confirmarExclusaoPedido = (pedido) => {
     const msg = `Excluir o pedido ${pedido.codigo} de ${pedido.clienteNome} (${formatCurrency(
       pedido.total
@@ -546,6 +569,10 @@ export default function PedidosAgendaScreen() {
 
   const renderPedido = ({ item }) => {
     const enviandoEstaFoto = enviandoFotoId === item.id;
+    const parcelasDoPedido = parcelas
+      .filter((p) => p.pedidoId === item.id)
+      .sort((a, b) => a.numeroParcela - b.numeroParcela);
+    const hojeISO = new Date().toISOString().split('T')[0];
 
     return (
       <View style={styles.card}>
@@ -643,6 +670,67 @@ export default function PedidosAgendaScreen() {
                 </View>
               )}
             </View>
+          </View>
+        )}
+
+        {parcelasDoPedido.length > 0 && (
+          <View style={styles.parcelasPedidoBox}>
+            <Text style={styles.parcelasPedidoTitle}>
+              Parcelas ({parcelasDoPedido.filter((p) => p.paga).length}/
+              {parcelasDoPedido.length} pagas)
+            </Text>
+            {parcelasDoPedido.map((parc) => {
+              const atrasada = !parc.paga && parc.vencimentoISO < hojeISO;
+              return (
+                <View key={parc.id} style={styles.parcelaPedidoRow}>
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <Text style={styles.parcelaPedidoLinha}>
+                      {parc.numeroParcela}/{parc.totalParcelas} •{' '}
+                      {formatCurrency(parc.valor)}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.parcelaPedidoMeta,
+                        atrasada && { color: '#D90429', fontWeight: '600' },
+                      ]}
+                    >
+                      Prazo: {formatDateBR(parc.vencimentoISO)}
+                      {parc.paga && parc.dataPagamentoISO
+                        ? `  •  Pago em: ${formatDateBR(parc.dataPagamentoISO)}`
+                        : atrasada
+                        ? '  •  ATRASADA'
+                        : '  •  Em aberto'}
+                    </Text>
+                  </View>
+
+                  {parc.paga ? (
+                    <TouchableOpacity
+                      style={styles.btnEstornarMini}
+                      onPress={() => confirmarCancelamentoPagamento(parc)}
+                    >
+                      <Ionicons
+                        name="arrow-undo-outline"
+                        size={13}
+                        color="#D90429"
+                      />
+                      <Text style={styles.btnEstornarMiniText}>Estornar</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <TouchableOpacity
+                      style={styles.btnPagarMini}
+                      onPress={() => confirmarPagamento(parc)}
+                    >
+                      <Ionicons
+                        name="checkmark-outline"
+                        size={13}
+                        color="#FFF"
+                      />
+                      <Text style={styles.btnPagarMiniText}>Pagar</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              );
+            })}
           </View>
         )}
 
@@ -1524,5 +1612,67 @@ const styles = StyleSheet.create({
   btnSaveModalText: {
     color: '#FFF',
     fontWeight: 'bold',
+  },
+  parcelasPedidoBox: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 6,
+  },
+  parcelasPedidoTitle: {
+    fontSize: 12,
+    fontWeight: 'bold',
+    color: '#1E5631',
+    marginBottom: 6,
+  },
+  parcelaPedidoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+    borderTopWidth: 1,
+    borderTopColor: '#E5E7EB',
+  },
+  parcelaPedidoLinha: {
+    fontSize: 13,
+    fontWeight: 'bold',
+    color: '#1F2937',
+  },
+  parcelaPedidoMeta: {
+    fontSize: 11,
+    color: '#4B5563',
+    marginTop: 2,
+  },
+  btnEstornarMini: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  btnEstornarMiniText: {
+    fontSize: 11,
+    fontWeight: 'bold',
+    color: '#D90429',
+  },
+  btnPagarMini: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: '#1E5631',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  btnPagarMiniText: {
+    fontSize: 11,
+    fontWeight: 'bold',
+    color: '#FFF',
   },
 });
