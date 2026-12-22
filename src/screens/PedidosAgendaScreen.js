@@ -43,6 +43,14 @@ function getFirstDayOfMonthBR() {
   return `01/${mes}/${ano}`;
 }
 
+function getHojeLocalISO() {
+  const hoje = new Date();
+  const ano = hoje.getFullYear();
+  const mes = String(hoje.getMonth() + 1).padStart(2, '0');
+  const dia = String(hoje.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+}
+
 const comprimirImagemWeb = (file, maxWidth = 1000, quality = 0.78) => {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -99,7 +107,7 @@ export default function PedidosAgendaScreen() {
   const [abaAtiva, setAbaAtiva] = useState('AGENDA');
   const [pedidoDetalheId, setPedidoDetalheId] = useState(null);
   const [buscaParcelas, setBuscaParcelas] = useState('');
-  const [filtroStatusParcela, setFiltroStatusParcela] = useState('TODAS'); // TODAS | ATRASADAS | EM_DIA
+  const [filtroStatusParcela, setFiltroStatusParcela] = useState('TODAS'); // TODAS | VENCIDAS | MES_ATUAL
   const [buscaPedidos, setBuscaPedidos] = useState('');
   const [filtroStatusPedido, setFiltroStatusPedido] = useState('TODOS'); // TODOS | EM_ABERTO | QUITADOS
 
@@ -134,15 +142,36 @@ export default function PedidosAgendaScreen() {
       .sort((a, b) => a.vencimentoISO.localeCompare(b.vencimentoISO));
   }, [parcelas]);
 
+  const hojeISO = getHojeLocalISO();
+  const mesAtualPrefixo = hojeISO.slice(0, 7);
+
+  const contagensParcelas = useMemo(() => {
+    const vencidas = parcelasEmAberto.filter(
+      (p) => (p.vencimentoISO || '').slice(0, 10) < hojeISO
+    ).length;
+    const mesAtual = parcelasEmAberto.filter((p) => {
+      const vencISO = (p.vencimentoISO || '').slice(0, 10);
+      return vencISO.startsWith(mesAtualPrefixo) && vencISO >= hojeISO;
+    }).length;
+    return {
+      todas: parcelasEmAberto.length,
+      vencidas,
+      mesAtual,
+    };
+  }, [parcelasEmAberto, hojeISO, mesAtualPrefixo]);
+
   const parcelasFiltradas = useMemo(() => {
     const termo = buscaParcelas.trim().toLowerCase();
-    const hojeISO = new Date().toISOString().split('T')[0];
 
     return parcelasEmAberto.filter((p) => {
-      if (filtroStatusParcela === 'ATRASADAS' && p.vencimentoISO >= hojeISO) {
+      const vencISO = (p.vencimentoISO || '').slice(0, 10);
+      if (filtroStatusParcela === 'VENCIDAS' && vencISO >= hojeISO) {
         return false;
       }
-      if (filtroStatusParcela === 'EM_DIA' && p.vencimentoISO < hojeISO) {
+      if (
+        filtroStatusParcela === 'MES_ATUAL' &&
+        (!vencISO.startsWith(mesAtualPrefixo) || vencISO < hojeISO)
+      ) {
         return false;
       }
       if (!termo) return true;
@@ -152,7 +181,7 @@ export default function PedidosAgendaScreen() {
         formatDateBR(p.vencimentoISO).includes(termo)
       );
     });
-  }, [parcelasEmAberto, buscaParcelas, filtroStatusParcela]);
+  }, [parcelasEmAberto, buscaParcelas, filtroStatusParcela, hojeISO, mesAtualPrefixo]);
 
   const pedidosFiltrados = useMemo(() => {
     const termo = buscaPedidos.trim().toLowerCase();
@@ -534,7 +563,7 @@ export default function PedidosAgendaScreen() {
       return;
     }
 
-    let dataISOParcela = new Date().toISOString().split('T')[0];
+    let dataISOParcela = getHojeLocalISO();
     if (formaEdicao === 'Parcelado/Crediário') {
       const qtdParc = parseInt(numParcelasEdicao, 10);
       if (!qtdParc || qtdParc < 1) {
@@ -856,8 +885,7 @@ export default function PedidosAgendaScreen() {
   };
 
   const renderParcela = ({ item }) => {
-    const hojeISO = new Date().toISOString().split('T')[0];
-    const atrasada = !item.paga && item.vencimentoISO < hojeISO;
+    const atrasada = !item.paga && (item.vencimentoISO || '').slice(0, 10) < hojeISO;
 
     return (
       <View
@@ -882,7 +910,7 @@ export default function PedidosAgendaScreen() {
             ]}
           >
             <Text style={styles.badgeText}>
-              {item.paga ? 'PAGA' : atrasada ? 'ATRASADA' : 'A RECEBER'}
+              {item.paga ? 'PAGA' : atrasada ? 'VENCIDA' : 'A RECEBER'}
             </Text>
           </View>
         </View>
@@ -995,7 +1023,6 @@ export default function PedidosAgendaScreen() {
     const parcelasDoPedido = parcelas
       .filter((p) => p.pedidoId === item.id)
       .sort((a, b) => a.numeroParcela - b.numeroParcela);
-    const hojeISO = new Date().toISOString().split('T')[0];
 
     const subtotal = (item.itens || []).reduce(
       (acc, i) =>
@@ -1137,7 +1164,7 @@ export default function PedidosAgendaScreen() {
                 {parcelasDoPedido.length} pagas)
               </Text>
               {parcelasDoPedido.map((parc) => {
-                const atrasada = !parc.paga && parc.vencimentoISO < hojeISO;
+                const atrasada = !parc.paga && (parc.vencimentoISO || '').slice(0, 10) < hojeISO;
                 return (
                   <View key={parc.id} style={styles.parcelaPedidoRow}>
                     <View style={{ flex: 1, paddingRight: 8 }}>
@@ -1155,7 +1182,7 @@ export default function PedidosAgendaScreen() {
                         {parc.paga && parc.dataPagamentoISO
                           ? `  •  Pago em: ${formatDateBR(parc.dataPagamentoISO)}`
                           : atrasada
-                          ? '  •  ATRASADA'
+                          ? '  •  VENCIDA'
                           : '  •  Em aberto'}
                       </Text>
                     </View>
@@ -1335,23 +1362,9 @@ export default function PedidosAgendaScreen() {
 
           <View style={styles.statusFilterRow}>
             {[
-              { id: 'TODAS', label: `Todas (${parcelasEmAberto.length})` },
-              {
-                id: 'ATRASADAS',
-                label: `Atrasadas (${
-                  parcelasEmAberto.filter(
-                    (p) => p.vencimentoISO < new Date().toISOString().split('T')[0]
-                  ).length
-                })`,
-              },
-              {
-                id: 'EM_DIA',
-                label: `Em dia (${
-                  parcelasEmAberto.filter(
-                    (p) => p.vencimentoISO >= new Date().toISOString().split('T')[0]
-                  ).length
-                })`,
-              },
+              { id: 'TODAS', label: `Todas (${contagensParcelas.todas})` },
+              { id: 'VENCIDAS', label: `Vencidas (${contagensParcelas.vencidas})` },
+              { id: 'MES_ATUAL', label: `Este mês (${contagensParcelas.mesAtual})` },
             ].map((chip) => {
               const ativo = filtroStatusParcela === chip.id;
               return (
