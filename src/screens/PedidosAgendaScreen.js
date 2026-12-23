@@ -28,6 +28,8 @@ import {
   parseDateBRToISO,
 } from '../utils/formatters';
 
+const CHAVE_PIX = 'thais.schwarz@hotmail.com';
+
 const FORMAS_PAGAMENTO = [
   'Pix',
   'Dinheiro',
@@ -314,6 +316,9 @@ export default function PedidosAgendaScreen() {
     linhas.push(`*Total: ${formatCurrency(pedido.total)}*`);
     linhas.push(``);
     linhas.push(blocoPagamento);
+    linhas.push(``);
+    linhas.push(`*Dados para pagamento via Pix:*`);
+    linhas.push(`Chave (e-mail): ${CHAVE_PIX}`);
     linhas.push(``);
     linhas.push(`Obrigado pela preferência!`);
 
