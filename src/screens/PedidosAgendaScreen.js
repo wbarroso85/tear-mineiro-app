@@ -53,6 +53,12 @@ function getHojeLocalISO() {
   return `${ano}-${mes}-${dia}`;
 }
 
+function getLabelParcela(parc) {
+  if (Number(parc.numeroParcela) === 0) return 'Entrada';
+  if (Number(parc.numeroParcela) === -1) return 'Amortização';
+  return `Parcela ${parc.numeroParcela}/${parc.totalParcelas}`;
+}
+
 const comprimirImagemWeb = (file, maxWidth = 1000, quality = 0.78) => {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -102,6 +108,7 @@ export default function PedidosAgendaScreen() {
     parcelas,
     marcarParcelaComoPaga,
     cancelarPagamentoParcela,
+    amortizarPedido,
     deletePedido,
     updatePedido,
     updatePedidoFotoEntrega,
@@ -131,12 +138,20 @@ export default function PedidosAgendaScreen() {
   const [pedidoEmEdicao, setPedidoEmEdicao] = useState(null);
   const [itensEdicao, setItensEdicao] = useState([]);
   const [descontoEdicao, setDescontoEdicao] = useState('');
+  const [entradaEdicao, setEntradaEdicao] = useState('');
   const [formaEdicao, setFormaEdicao] = useState('Pix');
   const [numParcelasEdicao, setNumParcelasEdicao] = useState('2');
   const [dataPrimeiraParcelaBR, setDataPrimeiraParcelaBR] = useState(getTodayBR());
   const [buscaProdutoEdicao, setBuscaProdutoEdicao] = useState('');
   const [mostrarListaProdutos, setMostrarListaProdutos] = useState(false);
   const [salvandoEdicao, setSalvandoEdicao] = useState(false);
+
+  // Estados do modal de amortização
+  const [pedidoAmortizando, setPedidoAmortizando] = useState(null);
+  const [valorAmortizacaoInput, setValorAmortizacaoInput] = useState('');
+  const [dataAmortizacaoBR, setDataAmortizacaoBR] = useState(getTodayBR());
+  const [modoAmortizacao, setModoAmortizacao] = useState('REDUZIR_PARCELAS'); // REDUZIR_PARCELAS | QUITAR_PROXIMAS
+  const [salvandoAmortizacao, setSalvandoAmortizacao] = useState(false);
 
   const parcelasEmAberto = useMemo(() => {
     return parcelas
@@ -264,6 +279,23 @@ export default function PedidosAgendaScreen() {
     return Math.max(0, parseFloat(limpo) || 0);
   };
 
+  const getResumoDividaPedido = (pedidoId, totalPedido) => {
+    const lista = parcelas.filter((p) => p.pedidoId === pedidoId);
+    const totalPago = lista
+      .filter((p) => p.paga)
+      .reduce((acc, p) => acc + (Number(p.valor) || 0), 0);
+    const saldoDevedor = lista
+      .filter((p) => !p.paga)
+      .reduce((acc, p) => acc + (Number(p.valor) || 0), 0);
+    return {
+      totalDivida: Number(totalPedido) || 0,
+      totalPago: Number(totalPago.toFixed(2)),
+      saldoDevedor: Number(saldoDevedor.toFixed(2)),
+      temParcelas: lista.length > 0,
+      temEmAberto: lista.some((p) => !p.paga),
+    };
+  };
+
   // --- Recibo de Venda (WhatsApp) ---
   const gerarTextoRecibo = (pedido) => {
     const linhasItens = (pedido.itens || []).map((prod) => {
@@ -284,17 +316,25 @@ export default function PedidosAgendaScreen() {
 
     const parcelasDoPedido = parcelas
       .filter((p) => p.pedidoId === pedido.id)
-      .sort((a, b) => a.numeroParcela - b.numeroParcela);
+      .sort((a, b) => {
+        if (a.numeroParcela === 0 && b.numeroParcela !== 0) return -1;
+        if (b.numeroParcela === 0 && a.numeroParcela !== 0) return 1;
+        return (a.vencimentoISO || '').localeCompare(b.vencimentoISO || '');
+      });
 
     let blocoPagamento = `Pagamento: ${pedido.formaPagamento}\nStatus: ${pedido.statusPagamento}`;
     if (parcelasDoPedido.length > 0) {
+      const resumoDiv = getResumoDividaPedido(pedido.id, pedido.total);
       const linhasParc = parcelasDoPedido.map((p) => {
         const statusP = p.paga
           ? `Pago em ${formatDateBR(p.dataPagamentoISO)}`
           : 'Em aberto';
-        return `  - ${p.numeroParcela}/${p.totalParcelas}: ${formatCurrency(p.valor)} (Venc. ${formatDateBR(p.vencimentoISO)}) [${statusP}]`;
+        const rotulo = getLabelParcela(p);
+        return `  - ${rotulo}: ${formatCurrency(p.valor)} (Venc. ${formatDateBR(p.vencimentoISO)}) [${statusP}]`;
       });
-      blocoPagamento += `\n\nParcelas:\n${linhasParc.join('\n')}`;
+      blocoPagamento += `\nTotal pago: ${formatCurrency(resumoDiv.totalPago)}`;
+      blocoPagamento += `\nSaldo devedor: ${formatCurrency(resumoDiv.saldoDevedor)}`;
+      blocoPagamento += `\n\nParcelas / Pagamentos:\n${linhasParc.join('\n')}`;
     }
 
     const linhas = [
@@ -313,7 +353,7 @@ export default function PedidosAgendaScreen() {
       linhas.push(`Desconto: - ${formatCurrency(descontoVal)}`);
     }
 
-    linhas.push(`*Total: ${formatCurrency(pedido.total)}*`);
+    linhas.push(`*Total (Dívida): ${formatCurrency(pedido.total)}*`);
     linhas.push(``);
     linhas.push(blocoPagamento);
     linhas.push(``);
@@ -355,11 +395,64 @@ export default function PedidosAgendaScreen() {
     }
   };
 
+  // --- Lógica de Amortização ---
+  const abrirModalAmortizacao = (pedido) => {
+    setPedidoAmortizando(pedido);
+    setValorAmortizacaoInput('');
+    setDataAmortizacaoBR(getTodayBR());
+    setModoAmortizacao('REDUZIR_PARCELAS');
+  };
+
+  const fecharModalAmortizacao = () => {
+    setPedidoAmortizando(null);
+    setValorAmortizacaoInput('');
+    setSalvandoAmortizacao(false);
+  };
+
+  const handleConfirmarAmortizacao = async () => {
+    if (!pedidoAmortizando) return;
+    const valorNum = parseValorBR(valorAmortizacaoInput);
+    if (valorNum <= 0) {
+      Alert.alert('Valor inválido', 'Informe um valor de amortização maior que zero.');
+      return;
+    }
+
+    const dataISO = parseDateBRToISO(dataAmortizacaoBR);
+    if (!dataISO || dataISO.length < 10) {
+      Alert.alert('Data inválida', 'Informe a data do pagamento no formato DD/MM/AAAA.');
+      return;
+    }
+
+    try {
+      setSalvandoAmortizacao(true);
+      const res = await amortizarPedido({
+        pedidoId: pedidoAmortizando.id,
+        valorAmortizado: valorNum,
+        dataPagamentoISO: dataISO,
+        modo: modoAmortizacao,
+      });
+      fecharModalAmortizacao();
+      Alert.alert(
+        res.quitado ? 'Dívida Quitada!' : 'Amortização Registrada',
+        res.quitado
+          ? `O valor de ${formatCurrency(res.valorAplicado)} quitou todo o saldo restante deste pedido.`
+          : `Foi abatido ${formatCurrency(res.valorAplicado)}. Novo saldo devedor: ${formatCurrency(res.novoSaldo)}.`
+      );
+    } catch (err) {
+      console.error(err);
+      Alert.alert('Erro ao amortizar', err.message || 'Não foi possível registrar a amortização.');
+      setSalvandoAmortizacao(false);
+    }
+  };
+
   // --- Lógica de Edição de Pedido ---
   const abrirEdicaoPedido = (pedido) => {
     const parcelasDoPedido = parcelas
       .filter((p) => p.pedidoId === pedido.id)
       .sort((a, b) => a.numeroParcela - b.numeroParcela);
+
+    const entradaReg = parcelasDoPedido.find((p) => Number(p.numeroParcela) === 0);
+    const parcelasRegulares = parcelasDoPedido.filter((p) => Number(p.numeroParcela) > 0);
 
     setPedidoEmEdicao(pedido);
     setItensEdicao(
@@ -374,13 +467,18 @@ export default function PedidosAgendaScreen() {
         ? String(Number(pedido.desconto).toFixed(2)).replace('.', ',')
         : ''
     );
+    setEntradaEdicao(
+      entradaReg && Number(entradaReg.valor) > 0
+        ? String(Number(entradaReg.valor).toFixed(2)).replace('.', ',')
+        : ''
+    );
     setFormaEdicao(pedido.formaPagamento || 'Pix');
     setNumParcelasEdicao(
-      parcelasDoPedido.length > 0 ? String(parcelasDoPedido.length) : '2'
+      parcelasRegulares.length > 0 ? String(parcelasRegulares.length) : '2'
     );
     setDataPrimeiraParcelaBR(
-      parcelasDoPedido.length > 0
-        ? formatDateBR(parcelasDoPedido[0].vencimentoISO)
+      parcelasRegulares.length > 0
+        ? formatDateBR(parcelasRegulares[0].vencimentoISO)
         : getTodayBR()
     );
     setBuscaProdutoEdicao('');
@@ -391,6 +489,7 @@ export default function PedidosAgendaScreen() {
     setPedidoEmEdicao(null);
     setItensEdicao([]);
     setDescontoEdicao('');
+    setEntradaEdicao('');
     setBuscaProdutoEdicao('');
     setMostrarListaProdutos(false);
     setSalvandoEdicao(false);
@@ -541,9 +640,15 @@ export default function PedidosAgendaScreen() {
     return Math.max(0, subtotalEdicao - descontoEdicaoNum);
   }, [subtotalEdicao, descontoEdicaoNum]);
 
+  const entradaEdicaoNum = useMemo(() => {
+    return Math.min(totalEdicao, parseValorBR(entradaEdicao));
+  }, [totalEdicao, entradaEdicao]);
+
   const temParcelaPagaNoPedido = useMemo(() => {
     if (!pedidoEmEdicao) return false;
-    return parcelas.some((p) => p.pedidoId === pedidoEmEdicao.id && p.paga);
+    return parcelas.some(
+      (p) => p.pedidoId === pedidoEmEdicao.id && p.paga && Number(p.numeroParcela) > 0
+    );
   }, [pedidoEmEdicao, parcelas]);
 
   const produtosFiltradosEdicao = useMemo(() => {
@@ -590,6 +695,7 @@ export default function PedidosAgendaScreen() {
         desconto: descontoEdicaoNum,
         formaPagamento: formaEdicao,
         numParcelas: parseInt(numParcelasEdicao, 10) || 1,
+        entrada: formaEdicao === 'Parcelado/Crediário' ? entradaEdicaoNum : 0,
         dataPrimeiraParcelaISO: dataISOParcela,
         recalcularParcelas: true,
       });
@@ -602,7 +708,7 @@ export default function PedidosAgendaScreen() {
   // --- Fim da Lógica de Edição ---
 
   const confirmarPagamento = (parcela) => {
-    const mensagem = `Marcar parcela ${parcela.numeroParcela}/${parcela.totalParcelas} de ${parcela.clienteNome} (${formatCurrency(
+    const mensagem = `Marcar ${getLabelParcela(parcela)} de ${parcela.clienteNome} (${formatCurrency(
       parcela.valor
     )}) como PAGA?`;
 
@@ -623,7 +729,7 @@ export default function PedidosAgendaScreen() {
   };
 
   const confirmarCancelamentoPagamento = (parcela) => {
-    const mensagem = `Cancelar/estornar o pagamento da parcela ${parcela.numeroParcela}/${parcela.totalParcelas} de ${parcela.clienteNome} (${formatCurrency(
+    const mensagem = `Cancelar/estornar o pagamento de ${getLabelParcela(parcela)} de ${parcela.clienteNome} (${formatCurrency(
       parcela.valor
     )})?\n\nA parcela voltará a ficar em aberto na aba Parcelas.`;
 
@@ -922,8 +1028,7 @@ export default function PedidosAgendaScreen() {
 
         <Text style={styles.clienteNome}>{item.clienteNome}</Text>
         <Text style={styles.subInfo}>
-          Pedido {item.codigoPedido} • Parcela {item.numeroParcela} de{' '}
-          {item.totalParcelas}
+          Pedido {item.codigoPedido} • {getLabelParcela(item)}
         </Text>
 
         <View style={styles.footerRow}>
@@ -953,7 +1058,9 @@ export default function PedidosAgendaScreen() {
       0
     );
     const parcelasDoPedido = parcelas.filter((p) => p.pedidoId === item.id);
-    const parcelasPagas = parcelasDoPedido.filter((p) => p.paga).length;
+    const parcelasRegulares = parcelasDoPedido.filter((p) => Number(p.numeroParcela) > 0);
+    const parcelasPagas = parcelasRegulares.filter((p) => p.paga).length;
+    const resumoDiv = getResumoDividaPedido(item.id, item.total);
 
     return (
       <TouchableOpacity
@@ -992,10 +1099,16 @@ export default function PedidosAgendaScreen() {
           <Text style={styles.subInfo}>
             {item.formaPagamento}
             {qtdItens > 0 ? ` • ${qtdItens} ${qtdItens === 1 ? 'item' : 'itens'}` : ''}
-            {parcelasDoPedido.length > 0
-              ? ` • ${parcelasPagas}/${parcelasDoPedido.length} pagas`
+            {parcelasRegulares.length > 0
+              ? ` • ${parcelasPagas}/${parcelasRegulares.length} pagas`
               : ''}
           </Text>
+          {resumoDiv.temParcelas && resumoDiv.saldoDevedor > 0 && (
+            <Text style={styles.saldoCardHint}>
+              Pago: {formatCurrency(resumoDiv.totalPago)} • Falta:{' '}
+              {formatCurrency(resumoDiv.saldoDevedor)}
+            </Text>
+          )}
         </View>
 
         <View style={styles.footerRow}>
@@ -1027,7 +1140,12 @@ export default function PedidosAgendaScreen() {
     const enviandoEstaFoto = enviandoFotoId === item.id;
     const parcelasDoPedido = parcelas
       .filter((p) => p.pedidoId === item.id)
-      .sort((a, b) => a.numeroParcela - b.numeroParcela);
+      .sort((a, b) => {
+        if (a.numeroParcela === 0 && b.numeroParcela !== 0) return -1;
+        if (b.numeroParcela === 0 && a.numeroParcela !== 0) return 1;
+        return (a.vencimentoISO || '').localeCompare(b.vencimentoISO || '');
+      });
+    const resumoDiv = getResumoDividaPedido(item.id, item.total);
 
     const subtotal = (item.itens || []).reduce(
       (acc, i) =>
@@ -1065,6 +1183,32 @@ export default function PedidosAgendaScreen() {
               <Text style={styles.badgeText}>{item.statusPagamento}</Text>
             </View>
           </View>
+
+          {resumoDiv.temParcelas && (
+            <View style={styles.dividaBoxDetalhe}>
+              <View style={styles.dividaCol}>
+                <Text style={styles.dividaBoxLabel}>Dívida (Final)</Text>
+                <Text style={styles.dividaBoxVal}>{formatCurrency(resumoDiv.totalDivida)}</Text>
+              </View>
+              <View style={styles.dividaCol}>
+                <Text style={styles.dividaBoxLabel}>Total Pago</Text>
+                <Text style={[styles.dividaBoxVal, { color: '#059669' }]}>
+                  {formatCurrency(resumoDiv.totalPago)}
+                </Text>
+              </View>
+              <View style={styles.dividaCol}>
+                <Text style={styles.dividaBoxLabel}>Saldo Devedor</Text>
+                <Text
+                  style={[
+                    styles.dividaBoxVal,
+                    { color: resumoDiv.saldoDevedor > 0 ? '#D90429' : '#059669' },
+                  ]}
+                >
+                  {formatCurrency(resumoDiv.saldoDevedor)}
+                </Text>
+              </View>
+            </View>
+          )}
 
           <Text style={[styles.sectionMiniTitle, { marginTop: 12 }]}>
             Itens do Pedido
@@ -1164,18 +1308,29 @@ export default function PedidosAgendaScreen() {
 
           {parcelasDoPedido.length > 0 && (
             <View style={styles.parcelasPedidoBox}>
-              <Text style={styles.parcelasPedidoTitle}>
-                Parcelas ({parcelasDoPedido.filter((p) => p.paga).length}/
-                {parcelasDoPedido.length} pagas)
-              </Text>
+              <View style={styles.rowBetween}>
+                <Text style={styles.parcelasPedidoTitle}>
+                  Parcelas e Pagamentos
+                </Text>
+                {resumoDiv.temEmAberto && (
+                  <TouchableOpacity
+                    style={styles.btnAmortizar}
+                    onPress={() => abrirModalAmortizacao(item)}
+                  >
+                    <Ionicons name="cash-outline" size={14} color="#FFF" />
+                    <Text style={styles.btnAmortizarText}>Amortizar</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+
               {parcelasDoPedido.map((parc) => {
                 const atrasada = !parc.paga && (parc.vencimentoISO || '').slice(0, 10) < hojeISO;
+                const isExtra = Number(parc.numeroParcela) <= 0;
                 return (
                   <View key={parc.id} style={styles.parcelaPedidoRow}>
                     <View style={{ flex: 1, paddingRight: 8 }}>
-                      <Text style={styles.parcelaPedidoLinha}>
-                        {parc.numeroParcela}/{parc.totalParcelas} •{' '}
-                        {formatCurrency(parc.valor)}
+                      <Text style={[styles.parcelaPedidoLinha, isExtra && { color: '#059669' }]}>
+                        {getLabelParcela(parc)} • {formatCurrency(parc.valor)}
                       </Text>
                       <Text
                         style={[
@@ -1183,7 +1338,7 @@ export default function PedidosAgendaScreen() {
                           atrasada && { color: '#D90429', fontWeight: '600' },
                         ]}
                       >
-                        Prazo: {formatDateBR(parc.vencimentoISO)}
+                        {isExtra ? 'Data' : 'Prazo'}: {formatDateBR(parc.vencimentoISO)}
                         {parc.paga && parc.dataPagamentoISO
                           ? `  •  Pago em: ${formatDateBR(parc.dataPagamentoISO)}`
                           : atrasada
@@ -1243,7 +1398,7 @@ export default function PedidosAgendaScreen() {
               </>
             )}
             <View style={[styles.rowBetween, { marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#D1E7D8' }]}>
-              <Text style={styles.novoTotalLabel}>Total:</Text>
+              <Text style={styles.novoTotalLabel}>Total (Dívida):</Text>
               <Text style={styles.valorParcela}>{formatCurrency(item.total)}</Text>
             </View>
           </View>
@@ -1677,6 +1832,148 @@ export default function PedidosAgendaScreen() {
         </View>
       </Modal>
 
+      {/* Modal: Amortizar Dívida */}
+      <Modal
+        visible={Boolean(pedidoAmortizando)}
+        transparent
+        animationType="slide"
+        onRequestClose={fecharModalAmortizacao}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.editModalOverlay}
+        >
+          <View style={styles.editModalCard}>
+            <View style={styles.rowBetween}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.editModalTitle}>
+                  Amortizar Dívida • {pedidoAmortizando?.codigo}
+                </Text>
+                <Text style={styles.subInfo}>{pedidoAmortizando?.clienteNome}</Text>
+              </View>
+              <TouchableOpacity
+                style={styles.btnFecharModal}
+                onPress={fecharModalAmortizacao}
+              >
+                <Ionicons name="close" size={22} color="#1F2937" />
+              </TouchableOpacity>
+            </View>
+
+            {pedidoAmortizando && (() => {
+              const resumo = getResumoDividaPedido(pedidoAmortizando.id, pedidoAmortizando.total);
+              const valInformado = parseValorBR(valorAmortizacaoInput);
+              const saldoApos = Math.max(0, resumo.saldoDevedor - valInformado);
+
+              return (
+                <View style={{ marginTop: 10 }}>
+                  <View style={styles.dividaBoxDetalhe}>
+                    <View style={styles.dividaCol}>
+                      <Text style={styles.dividaBoxLabel}>Saldo Atual</Text>
+                      <Text style={[styles.dividaBoxVal, { color: '#D90429' }]}>
+                        {formatCurrency(resumo.saldoDevedor)}
+                      </Text>
+                    </View>
+                    <View style={styles.dividaCol}>
+                      <Text style={styles.dividaBoxLabel}>Após Amortizar</Text>
+                      <Text style={[styles.dividaBoxVal, { color: '#059669' }]}>
+                        {formatCurrency(saldoApos)}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={[styles.rowInputs, { marginTop: 12 }]}>
+                    <View style={{ flex: 1, marginRight: 6 }}>
+                      <Text style={styles.inputLabel}>Valor recebido (R$)</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Ex.: 150,00"
+                        keyboardType="decimal-pad"
+                        value={valorAmortizacaoInput}
+                        onChangeText={setValorAmortizacaoInput}
+                      />
+                    </View>
+                    <View style={{ flex: 1, marginLeft: 6 }}>
+                      <Text style={styles.inputLabel}>Data do pagamento</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="DD/MM/AAAA"
+                        value={dataAmortizacaoBR}
+                        onChangeText={setDataAmortizacaoBR}
+                      />
+                    </View>
+                  </View>
+
+                  <Text style={[styles.sectionMiniTitle, { marginTop: 4 }]}>
+                    Como abater das parcelas em aberto?
+                  </Text>
+                  <TouchableOpacity
+                    style={[
+                      styles.modoOption,
+                      modoAmortizacao === 'REDUZIR_PARCELAS' && styles.modoOptionAtiva,
+                    ]}
+                    onPress={() => setModoAmortizacao('REDUZIR_PARCELAS')}
+                  >
+                    <Ionicons
+                      name={modoAmortizacao === 'REDUZIR_PARCELAS' ? 'radio-button-on' : 'radio-button-off'}
+                      size={18}
+                      color={modoAmortizacao === 'REDUZIR_PARCELAS' ? '#1E5631' : '#6B7280'}
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.modoOptionTitle}>Reduzir valor das próximas parcelas</Text>
+                      <Text style={styles.modoOptionSub}>
+                        Divide o novo saldo igualmente entre todas as parcelas em aberto.
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.modoOption,
+                      modoAmortizacao === 'QUITAR_PROXIMAS' && styles.modoOptionAtiva,
+                    ]}
+                    onPress={() => setModoAmortizacao('QUITAR_PROXIMAS')}
+                  >
+                    <Ionicons
+                      name={modoAmortizacao === 'QUITAR_PROXIMAS' ? 'radio-button-on' : 'radio-button-off'}
+                      size={18}
+                      color={modoAmortizacao === 'QUITAR_PROXIMAS' ? '#1E5631' : '#6B7280'}
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.modoOptionTitle}>Quitar próximas parcelas</Text>
+                      <Text style={styles.modoOptionSub}>
+                        Dá baixa nas próximas parcelas por ordem de vencimento e abate o restante da seguinte.
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                </View>
+              );
+            })()}
+
+            <View style={styles.editModalButtons}>
+              <TouchableOpacity
+                style={[styles.btnModal, styles.btnCancelModal]}
+                onPress={fecharModalAmortizacao}
+                disabled={salvandoAmortizacao}
+              >
+                <Text style={styles.btnCancelModalText}>Cancelar</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.btnModal, styles.btnSaveModal]}
+                onPress={handleConfirmarAmortizacao}
+                disabled={salvandoAmortizacao}
+              >
+                {salvandoAmortizacao ? (
+                  <ActivityIndicator size="small" color="#FFF" />
+                ) : (
+                  <Text style={styles.btnSaveModalText}>Confirmar</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
       {/* Modal: Editar Pedido */}
       <Modal
         visible={Boolean(pedidoEmEdicao)}
@@ -1855,11 +2152,21 @@ export default function PedidosAgendaScreen() {
                   {temParcelaPagaNoPedido && (
                     <Text style={styles.avisoParcelaPaga}>
                       Atenção: este pedido já tem parcela(s) paga(s). Ao salvar, as
-                      parcelas serão recalculadas com o novo total como em aberto.
+                      parcelas serão recalculadas com a entrada e o novo total.
                     </Text>
                   )}
                   <View style={styles.rowInputs}>
                     <View style={{ flex: 1, marginRight: 6 }}>
+                      <Text style={styles.inputLabel}>Entrada (R$)</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="0,00"
+                        keyboardType="decimal-pad"
+                        value={entradaEdicao}
+                        onChangeText={setEntradaEdicao}
+                      />
+                    </View>
+                    <View style={{ flex: 1, marginLeft: 6 }}>
                       <Text style={styles.inputLabel}>Nº de Parcelas</Text>
                       <TextInput
                         style={styles.input}
@@ -1868,16 +2175,14 @@ export default function PedidosAgendaScreen() {
                         onChangeText={setNumParcelasEdicao}
                       />
                     </View>
-                    <View style={{ flex: 1, marginLeft: 6 }}>
-                      <Text style={styles.inputLabel}>1º Vencimento</Text>
-                      <TextInput
-                        style={styles.input}
-                        placeholder="DD/MM/AAAA"
-                        value={dataPrimeiraParcelaBR}
-                        onChangeText={setDataPrimeiraParcelaBR}
-                      />
-                    </View>
                   </View>
+                  <Text style={styles.inputLabel}>1º Vencimento (demais a cada 30 dias)</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="DD/MM/AAAA"
+                    value={dataPrimeiraParcelaBR}
+                    onChangeText={setDataPrimeiraParcelaBR}
+                  />
                 </View>
               )}
 
@@ -1912,11 +2217,19 @@ export default function PedidosAgendaScreen() {
                   </View>
                 )}
                 <View style={[styles.rowBetween, { marginTop: 4 }]}>
-                  <Text style={styles.novoTotalLabel}>Novo total:</Text>
+                  <Text style={styles.novoTotalLabel}>Novo total (Dívida):</Text>
                   <Text style={styles.novoTotalValor}>
                     {formatCurrency(totalEdicao)}
                   </Text>
                 </View>
+                {formaEdicao === 'Parcelado/Crediário' && entradaEdicaoNum > 0 && (
+                  <View style={[styles.rowBetween, { marginTop: 2 }]}>
+                    <Text style={styles.subInfo}>Saldo a parcelar:</Text>
+                    <Text style={[styles.subInfo, { fontWeight: 'bold', color: '#92400E' }]}>
+                      {formatCurrency(Math.max(0, totalEdicao - entradaEdicaoNum))}
+                    </Text>
+                  </View>
+                )}
               </View>
             </ScrollView>
 
@@ -1997,6 +2310,7 @@ const styles = StyleSheet.create({
   pedidoCodigo: { fontWeight: 'bold', fontSize: 14, color: '#1E5631' },
   clienteNome: { fontSize: 16, fontWeight: 'bold', color: '#111827', marginTop: 2 },
   subInfo: { fontSize: 13, color: '#6B7280' },
+  saldoCardHint: { fontSize: 12, color: '#B45309', fontWeight: '600', marginTop: 2 },
   itensList: {
     backgroundColor: '#F9FAFB',
     padding: 8,
@@ -2191,7 +2505,70 @@ const styles = StyleSheet.create({
     marginTop: 8,
     backgroundColor: '#111827',
   },
-  // Estilos do Modal de Edição de Pedido
+  dividaBoxDetalhe: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 10,
+  },
+  dividaCol: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  dividaBoxLabel: {
+    fontSize: 11,
+    color: '#64748B',
+    fontWeight: '600',
+  },
+  dividaBoxVal: {
+    fontSize: 14,
+    fontWeight: 'bold',
+    color: '#1E293B',
+    marginTop: 2,
+  },
+  btnAmortizar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#D97706',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  btnAmortizarText: {
+    color: '#FFF',
+    fontSize: 11,
+    fontWeight: 'bold',
+  },
+  modoOption: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 8,
+  },
+  modoOptionAtiva: {
+    backgroundColor: '#E8F3EE',
+    borderColor: '#1E5631',
+  },
+  modoOptionTitle: {
+    fontSize: 13,
+    fontWeight: 'bold',
+    color: '#1F2937',
+  },
+  modoOptionSub: {
+    fontSize: 11,
+    color: '#4B5563',
+    marginTop: 2,
+  },
   editModalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.55)',

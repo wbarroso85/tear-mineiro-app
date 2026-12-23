@@ -4,6 +4,39 @@ import { supabase } from '../services/supabase';
 
 const StoreContext = createContext();
 
+function getHojeLocalISO() {
+  const hoje = new Date();
+  const ano = hoje.getFullYear();
+  const mes = String(hoje.getMonth() + 1).padStart(2, '0');
+  const dia = String(hoje.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+}
+
+function addDiasISO(dataISO, dias) {
+  const base = String(dataISO || getHojeLocalISO()).slice(0, 10);
+  const [ano, mes, dia] = base.split('-').map(Number);
+  const d = new Date(ano, (mes || 1) - 1, (dia || 1) + dias);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function dividirValorEmParcelas(valorTotal, qtdParcelas) {
+  const totalCentavos = Math.round(Math.max(0, Number(valorTotal) || 0) * 100);
+  const qtd = Math.max(1, parseInt(qtdParcelas, 10) || 1);
+  const baseCentavos = Math.floor(totalCentavos / qtd);
+  const resto = totalCentavos - baseCentavos * qtd;
+  const valores = [];
+
+  for (let i = 0; i < qtd; i++) {
+    const centavos = i === qtd - 1 ? baseCentavos + resto : baseCentavos;
+    valores.push(Number((centavos / 100).toFixed(2)));
+  }
+
+  return valores;
+}
+
 export function StoreProvider({ children }) {
   const [produtos, setProdutos] = useState([]);
   const [clientes, setClientes] = useState([]);
@@ -52,7 +85,7 @@ export function StoreProvider({ children }) {
     codigoPedido: row.codigo_pedido,
     clienteId: row.cliente_id,
     clienteNome: row.cliente_nome,
-    numeroParcela: Number(row.numero_parcela) || 1,
+    numeroParcela: Number(row.numero_parcela) ?? 1,
     totalParcelas: Number(row.total_parcelas) || 1,
     valor: Number(row.valor) || 0,
     vencimentoISO: row.vencimento_iso,
@@ -342,6 +375,7 @@ export function StoreProvider({ children }) {
     desconto = 0,
     formaPagamento,
     numParcelas,
+    entrada = 0,
     dataPrimeiraParcelaISO,
     recalcularParcelas = true,
   }) => {
@@ -409,12 +443,18 @@ export function StoreProvider({ children }) {
     );
     const descontoFinal = Math.max(0, Math.min(subtotal, parseValorBR(desconto)));
     const novoTotal = Number(Math.max(0, subtotal - descontoFinal).toFixed(2));
+    const entradaFinal = Number(
+      Math.max(0, Math.min(novoTotal, parseValorBR(entrada))).toFixed(2)
+    );
+    const saldoParcelar = Number(Math.max(0, novoTotal - entradaFinal).toFixed(2));
 
     const formaFinal = formaPagamento || pedidoAlvo.formaPagamento;
     const isParcelado = formaFinal === 'Parcelado/Crediário';
     let novoStatus = isParcelado ? 'Parcelado (Em aberto)' : 'Pago';
 
-    if (isParcelado && !recalcularParcelas) {
+    if (isParcelado && recalcularParcelas && saldoParcelar <= 0) {
+      novoStatus = 'Quitado';
+    } else if (isParcelado && !recalcularParcelas) {
       const parcelasDoPedido = parcelas.filter((p) => p.pedidoId === pedidoId);
       if (parcelasDoPedido.length > 0 && parcelasDoPedido.every((p) => p.paga)) {
         novoStatus = 'Quitado';
@@ -450,29 +490,46 @@ export function StoreProvider({ children }) {
         throw errDelParc;
       }
 
+      const hojeISO = pedidoAlvo.dataISO || getHojeLocalISO();
+      const dataBaseISO = dataPrimeiraParcelaISO || addDiasISO(hojeISO, 30);
       const qtdParc = Math.max(1, parseInt(numParcelas, 10) || 1);
-      const valorParcela = Number((novoTotal / qtdParc).toFixed(2));
-      const dataBaseISO = dataPrimeiraParcelaISO || new Date().toISOString().split('T')[0];
-      const [anoBase, mesBase, diaBase] = dataBaseISO.split('-').map(Number);
-
+      const timestamp = Date.now();
       const novasParcelasDB = [];
-      for (let i = 0; i < qtdParc; i++) {
-        const dataVenc = new Date(anoBase, (mesBase - 1) + i, diaBase);
-        const vencISO = dataVenc.toISOString().split('T')[0];
 
+      if (entradaFinal > 0) {
         novasParcelasDB.push({
-          id: `${pedidoId}-P${i + 1}-${Date.now()}`,
+          id: `${pedidoId}-ENTRADA-${timestamp}`,
           pedido_id: pedidoId,
           codigo_pedido: pedidoAlvo.codigo,
           cliente_id: pedidoAlvo.clienteId,
           cliente_nome: pedidoAlvo.clienteNome,
-          numero_parcela: i + 1,
-          total_parcelas: qtdParc,
-          valor: valorParcela,
-          vencimento_iso: vencISO,
-          paga: false,
-          data_pagamento_iso: null,
+          numero_parcela: 0,
+          total_parcelas: saldoParcelar > 0 ? qtdParc : 0,
+          valor: entradaFinal,
+          vencimento_iso: hojeISO,
+          paga: true,
+          data_pagamento_iso: hojeISO,
         });
+      }
+
+      if (saldoParcelar > 0) {
+        const valoresParcelas = dividirValorEmParcelas(saldoParcelar, qtdParc);
+        for (let i = 0; i < qtdParc; i++) {
+          const vencISO = addDiasISO(dataBaseISO, i * 30);
+          novasParcelasDB.push({
+            id: `${pedidoId}-P${i + 1}-${timestamp}`,
+            pedido_id: pedidoId,
+            codigo_pedido: pedidoAlvo.codigo,
+            cliente_id: pedidoAlvo.clienteId,
+            cliente_nome: pedidoAlvo.clienteNome,
+            numero_parcela: i + 1,
+            total_parcelas: qtdParc,
+            valor: valoresParcelas[i],
+            vencimento_iso: vencISO,
+            paga: false,
+            data_pagamento_iso: null,
+          });
+        }
       }
 
       if (novasParcelasDB.length > 0) {
@@ -513,13 +570,14 @@ export function StoreProvider({ children }) {
     desconto = 0,
     formaPagamento,
     numParcelas,
+    entrada = 0,
     dataPrimeiraParcelaISO,
     fotoEntregaUrl,
   }) => {
     const agora = new Date();
     const pedidoId = String(agora.getTime());
     const codigoPedido = `PED-${String(pedidos.length + 1).padStart(3, '0')}`;
-    const dataHojeISO = agora.toISOString().split('T')[0];
+    const dataHojeISO = getHojeLocalISO();
 
     const subtotalVenda = itensCarrinho.reduce(
       (acc, item) =>
@@ -528,9 +586,17 @@ export function StoreProvider({ children }) {
     );
     const descontoFinal = Math.max(0, Math.min(subtotalVenda, parseValorBR(desconto)));
     const totalVenda = Number(Math.max(0, subtotalVenda - descontoFinal).toFixed(2));
+    const entradaFinal = Number(
+      Math.max(0, Math.min(totalVenda, parseValorBR(entrada))).toFixed(2)
+    );
+    const saldoParcelar = Number(Math.max(0, totalVenda - entradaFinal).toFixed(2));
 
     const isParcelado = formaPagamento === 'Parcelado/Crediário';
-    const statusPagamento = isParcelado ? 'Parcelado (Em aberto)' : 'Pago';
+    const statusPagamento = isParcelado
+      ? saldoParcelar > 0
+        ? 'Parcelado (Em aberto)'
+        : 'Quitado'
+      : 'Pago';
 
     const itensResumo = itensCarrinho.map((i) => {
       const prodRef = produtos.find((p) => p.id === i.produtoId);
@@ -592,28 +658,42 @@ export function StoreProvider({ children }) {
     const novasParcelasDB = [];
     if (isParcelado) {
       const qtdParc = Math.max(1, parseInt(numParcelas, 10) || 1);
-      const valorParcela = Number((totalVenda / qtdParc).toFixed(2));
-      const [anoBase, mesBase, diaBase] = (dataPrimeiraParcelaISO || dataHojeISO)
-        .split('-')
-        .map(Number);
+      const dataBaseISO = dataPrimeiraParcelaISO || addDiasISO(dataHojeISO, 30);
 
-      for (let i = 0; i < qtdParc; i++) {
-        const dataVenc = new Date(anoBase, (mesBase - 1) + i, diaBase);
-        const vencISO = dataVenc.toISOString().split('T')[0];
-
+      if (entradaFinal > 0) {
         novasParcelasDB.push({
-          id: `${pedidoId}-P${i + 1}`,
+          id: `${pedidoId}-ENTRADA`,
           pedido_id: pedidoId,
           codigo_pedido: codigoPedido,
           cliente_id: cliente.id,
           cliente_nome: cliente.nome,
-          numero_parcela: i + 1,
-          total_parcelas: qtdParc,
-          valor: valorParcela,
-          vencimento_iso: vencISO,
-          paga: false,
-          data_pagamento_iso: null,
+          numero_parcela: 0,
+          total_parcelas: saldoParcelar > 0 ? qtdParc : 0,
+          valor: entradaFinal,
+          vencimento_iso: dataHojeISO,
+          paga: true,
+          data_pagamento_iso: dataHojeISO,
         });
+      }
+
+      if (saldoParcelar > 0) {
+        const valoresParcelas = dividirValorEmParcelas(saldoParcelar, qtdParc);
+        for (let i = 0; i < qtdParc; i++) {
+          const vencISO = addDiasISO(dataBaseISO, i * 30);
+          novasParcelasDB.push({
+            id: `${pedidoId}-P${i + 1}`,
+            pedido_id: pedidoId,
+            codigo_pedido: codigoPedido,
+            cliente_id: cliente.id,
+            cliente_nome: cliente.nome,
+            numero_parcela: i + 1,
+            total_parcelas: qtdParc,
+            valor: valoresParcelas[i],
+            vencimento_iso: vencISO,
+            paga: false,
+            data_pagamento_iso: null,
+          });
+        }
       }
 
       if (novasParcelasDB.length > 0) {
@@ -628,8 +708,149 @@ export function StoreProvider({ children }) {
     await carregarDados();
   };
 
+  const amortizarPedido = async ({
+    pedidoId,
+    valorAmortizado,
+    dataPagamentoISO,
+    modo = 'REDUZIR_PARCELAS', // 'REDUZIR_PARCELAS' | 'QUITAR_PROXIMAS'
+  }) => {
+    const pedidoAlvo = pedidos.find((p) => p.id === pedidoId);
+    if (!pedidoAlvo) {
+      throw new Error('Pedido não encontrado.');
+    }
+
+    const valorNum = Number(parseValorBR(valorAmortizado).toFixed(2));
+    if (valorNum <= 0) {
+      throw new Error('Informe um valor de amortização maior que zero.');
+    }
+
+    const dataPagISO = dataPagamentoISO || getHojeLocalISO();
+    const parcelasEmAberto = parcelas
+      .filter((p) => p.pedidoId === pedidoId && !p.paga)
+      .sort((a, b) => (a.vencimentoISO || '').localeCompare(b.vencimentoISO || ''));
+
+    if (parcelasEmAberto.length === 0) {
+      throw new Error('Este pedido não possui parcelas em aberto.');
+    }
+
+    const saldoEmAberto = Number(
+      parcelasEmAberto.reduce((acc, p) => acc + (Number(p.valor) || 0), 0).toFixed(2)
+    );
+    const valorAplicado = Number(Math.min(valorNum, saldoEmAberto).toFixed(2));
+    const novoSaldo = Number(Math.max(0, saldoEmAberto - valorAplicado).toFixed(2));
+    const timestamp = Date.now();
+
+    if (novoSaldo <= 0) {
+      const ids = parcelasEmAberto.map((p) => p.id);
+      const { error: errParc } = await supabase
+        .from('parcelas')
+        .update({ paga: true, data_pagamento_iso: dataPagISO })
+        .in('id', ids);
+
+      if (errParc) {
+        Alert.alert('Erro ao quitar parcelas', errParc.message);
+        throw errParc;
+      }
+
+      const { error: errPed } = await supabase
+        .from('pedidos')
+        .update({ status_pagamento: 'Quitado' })
+        .eq('id', pedidoId);
+
+      if (errPed) {
+        Alert.alert('Erro ao atualizar status do pedido', errPed.message);
+        throw errPed;
+      }
+
+      await carregarDados();
+      return { valorAplicado, novoSaldo: 0, quitado: true };
+    }
+
+    if (modo === 'QUITAR_PROXIMAS') {
+      let restanteCentavos = Math.round(valorAplicado * 100);
+
+      for (const parc of parcelasEmAberto) {
+        if (restanteCentavos <= 0) break;
+        const parcCentavos = Math.round((Number(parc.valor) || 0) * 100);
+
+        if (restanteCentavos >= parcCentavos) {
+          const { error } = await supabase
+            .from('parcelas')
+            .update({ paga: true, data_pagamento_iso: dataPagISO })
+            .eq('id', parc.id);
+          if (error) throw error;
+          restanteCentavos -= parcCentavos;
+        } else {
+          const novoValorAberto = Number(((parcCentavos - restanteCentavos) / 100).toFixed(2));
+          const valorPagoParcial = Number((restanteCentavos / 100).toFixed(2));
+
+          const { error: errIns } = await supabase.from('parcelas').insert([
+            {
+              id: `${pedidoId}-AMORT-${timestamp}`,
+              pedido_id: pedidoId,
+              codigo_pedido: pedidoAlvo.codigo,
+              cliente_id: pedidoAlvo.clienteId,
+              cliente_nome: pedidoAlvo.clienteNome,
+              numero_parcela: -1,
+              total_parcelas: parc.totalParcelas,
+              valor: valorPagoParcial,
+              vencimento_iso: dataPagISO,
+              paga: true,
+              data_pagamento_iso: dataPagISO,
+            },
+          ]);
+          if (errIns) throw errIns;
+
+          const { error: errUpd } = await supabase
+            .from('parcelas')
+            .update({ valor: novoValorAberto })
+            .eq('id', parc.id);
+          if (errUpd) throw errUpd;
+
+          restanteCentavos = 0;
+        }
+      }
+    } else {
+      const totalParcelasRef = parcelasEmAberto[0].totalParcelas || parcelasEmAberto.length;
+      const { error: errIns } = await supabase.from('parcelas').insert([
+        {
+          id: `${pedidoId}-AMORT-${timestamp}`,
+          pedido_id: pedidoId,
+          codigo_pedido: pedidoAlvo.codigo,
+          cliente_id: pedidoAlvo.clienteId,
+          cliente_nome: pedidoAlvo.clienteNome,
+          numero_parcela: -1,
+          total_parcelas: totalParcelasRef,
+          valor: valorAplicado,
+          vencimento_iso: dataPagISO,
+          paga: true,
+          data_pagamento_iso: dataPagISO,
+        },
+      ]);
+      if (errIns) {
+        Alert.alert('Erro ao registrar amortização', errIns.message);
+        throw errIns;
+      }
+
+      const novosValores = dividirValorEmParcelas(novoSaldo, parcelasEmAberto.length);
+      for (let i = 0; i < parcelasEmAberto.length; i++) {
+        const { error: errUpd } = await supabase
+          .from('parcelas')
+          .update({ valor: novosValores[i] })
+          .eq('id', parcelasEmAberto[i].id);
+        if (errUpd) {
+          Alert.alert('Erro ao recalcular parcelas', errUpd.message);
+          throw errUpd;
+        }
+      }
+    }
+
+    await carregarDados();
+    return { valorAplicado, novoSaldo, quitado: false };
+  };
+
   const marcarParcelaComoPaga = async (parcelaId) => {
-    const hojeISO = new Date().toISOString().split('T')[0];
+    const hojeISO = getHojeLocalISO();
     const parcelaAlvo = parcelas.find((p) => p.id === parcelaId);
     if (!parcelaAlvo) return;
 
@@ -723,6 +944,7 @@ export function StoreProvider({ children }) {
         updatePedido,
         updatePedidoFotoEntrega,
         registrarVenda,
+        amortizarPedido,
         marcarParcelaComoPaga,
         cancelarPagamentoParcela,
       }}

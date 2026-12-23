@@ -16,6 +16,13 @@ import { formatCurrency, getTodayBR, parseDateBRToISO } from '../utils/formatter
 
 const FORMAS_PAGAMENTO = ['Pix', 'Dinheiro', 'Cartão de Crédito', 'Parcelado/Crediário'];
 
+function parseValorBR(val) {
+  if (typeof val === 'number') return val;
+  if (!val) return 0;
+  const limpo = String(val).replace(/\./g, '').replace(',', '.');
+  return Math.max(0, parseFloat(limpo) || 0);
+}
+
 export default function PdvScreen() {
   const { produtos, clientes, addCliente, registrarVenda } = useStore();
 
@@ -23,6 +30,7 @@ export default function PdvScreen() {
   const [carrinho, setCarrinho] = useState([]);
   const [formaPagamento, setFormaPagamento] = useState('Pix');
   const [numParcelas, setNumParcelas] = useState('2');
+  const [entradaInput, setEntradaInput] = useState('');
   const [dataPrimeiraParcela, setDataPrimeiraParcela] = useState(getTodayBR());
 
   const [modalCliente, setModalCliente] = useState(false);
@@ -37,6 +45,10 @@ export default function PdvScreen() {
     (acc, item) => acc + (Number(item.valorUnitario) || 0) * item.quantidade,
     0
   );
+
+  const entradaNum = Math.min(totalVenda, parseValorBR(entradaInput));
+  const saldoParcelar = Math.max(0, totalVenda - entradaNum);
+  const qtdParcNum = parseInt(numParcelas, 10) || 1;
 
   const handleCadastrarClienteRapido = async () => {
     if (!novoCliNome.trim() || !novoCliTel.trim()) {
@@ -143,18 +155,29 @@ export default function PdvScreen() {
     }
 
     const qtdParc = parseInt(numParcelas, 10) || 1;
-    if (formaPagamento === 'Parcelado/Crediário' && qtdParc < 1) {
-      Alert.alert('Parcelamento inválido', 'Informe ao menos 1 parcela.');
-      return;
+    if (formaPagamento === 'Parcelado/Crediário') {
+      if (qtdParc < 1) {
+        Alert.alert('Parcelamento inválido', 'Informe ao menos 1 parcela.');
+        return;
+      }
+      if (parseValorBR(entradaInput) > totalVenda) {
+        Alert.alert('Entrada inválida', 'A entrada não pode ser maior que o valor total da venda.');
+        return;
+      }
     }
 
     const dataISO = parseDateBRToISO(dataPrimeiraParcela);
+    if (formaPagamento === 'Parcelado/Crediário' && (!dataISO || dataISO.length < 10)) {
+      Alert.alert('Data inválida', 'Informe o 1º vencimento no formato DD/MM/AAAA.');
+      return;
+    }
 
     await registrarVenda({
       cliente: clienteSelecionado,
       itensCarrinho: carrinho,
       formaPagamento,
       numParcelas: qtdParc,
+      entrada: formaPagamento === 'Parcelado/Crediário' ? entradaNum : 0,
       dataPrimeiraParcelaISO: dataISO,
     });
 
@@ -163,6 +186,8 @@ export default function PdvScreen() {
     setCarrinho([]);
     setFormaPagamento('Pix');
     setNumParcelas('2');
+    setEntradaInput('');
+    setDataPrimeiraParcela(getTodayBR());
   };
 
   const produtosDisponiveis = produtos.filter(
@@ -274,8 +299,19 @@ export default function PdvScreen() {
       {formaPagamento === 'Parcelado/Crediário' && (
         <View style={styles.crediarioBox}>
           <Text style={styles.crediarioTitle}>Configuração do Parcelamento</Text>
+
           <View style={styles.rowInputs}>
             <View style={{ flex: 1, marginRight: 8 }}>
+              <Text style={styles.inputLabel}>Entrada opcional (R$)</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="0,00"
+                keyboardType="decimal-pad"
+                value={entradaInput}
+                onChangeText={setEntradaInput}
+              />
+            </View>
+            <View style={{ flex: 1, marginLeft: 8 }}>
               <Text style={styles.inputLabel}>Nº de Parcelas</Text>
               <TextInput
                 style={styles.input}
@@ -284,27 +320,54 @@ export default function PdvScreen() {
                 onChangeText={setNumParcelas}
               />
             </View>
-            <View style={{ flex: 1, marginLeft: 8 }}>
-              <Text style={styles.inputLabel}>1º Vencimento (DD/MM/AAAA)</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="DD/MM/AAAA"
-                value={dataPrimeiraParcela}
-                onChangeText={setDataPrimeiraParcela}
-              />
-            </View>
           </View>
-          {totalVenda > 0 && parseInt(numParcelas, 10) > 0 && (
-            <Text style={styles.parcelaResumo}>
-              Serão geradas {numParcelas}x de{' '}
-              {formatCurrency(totalVenda / parseInt(numParcelas, 10))}
-            </Text>
+
+          <Text style={styles.inputLabel}>
+            1º Vencimento (DD/MM/AAAA) — demais a cada 30 dias
+          </Text>
+          <TextInput
+            style={styles.input}
+            placeholder="DD/MM/AAAA"
+            value={dataPrimeiraParcela}
+            onChangeText={setDataPrimeiraParcela}
+          />
+
+          {totalVenda > 0 && (
+            <View style={styles.dividaResumoBox}>
+              <View style={styles.rowBetween}>
+                <Text style={styles.dividaLabel}>Dívida (Valor Final):</Text>
+                <Text style={styles.dividaValor}>{formatCurrency(totalVenda)}</Text>
+              </View>
+              {entradaNum > 0 && (
+                <View style={styles.rowBetween}>
+                  <Text style={styles.dividaLabel}>Entrada (paga hoje):</Text>
+                  <Text style={[styles.dividaValor, { color: '#059669' }]}>
+                    - {formatCurrency(entradaNum)}
+                  </Text>
+                </View>
+              )}
+              <View style={styles.rowBetween}>
+                <Text style={styles.dividaLabel}>Saldo a parcelar:</Text>
+                <Text style={[styles.dividaValor, { color: '#92400E' }]}>
+                  {formatCurrency(saldoParcelar)}
+                </Text>
+              </View>
+              <Text style={styles.parcelaResumo}>
+                {saldoParcelar > 0
+                  ? `Serão geradas ${qtdParcNum}x de ${formatCurrency(
+                      saldoParcelar / qtdParcNum
+                    )} (a cada 30 dias)`
+                  : 'Entrada cobre 100% da venda (pedido será salvo como Quitado).'}
+              </Text>
+            </View>
           )}
         </View>
       )}
 
       <View style={styles.totalContainer}>
-        <Text style={styles.totalLabel}>TOTAL DA VENDA</Text>
+        <Text style={styles.totalLabel}>
+          {formaPagamento === 'Parcelado/Crediário' ? 'DÍVIDA / TOTAL DA VENDA' : 'TOTAL DA VENDA'}
+        </Text>
         <Text style={styles.totalValor}>{formatCurrency(totalVenda)}</Text>
       </View>
 
@@ -559,7 +622,18 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFF',
     marginBottom: 8,
   },
-  parcelaResumo: { fontWeight: 'bold', color: '#1E5631', marginTop: 4 },
+  dividaResumoBox: {
+    backgroundColor: '#FFFBEB',
+    borderRadius: 8,
+    padding: 10,
+    marginTop: 4,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    gap: 2,
+  },
+  dividaLabel: { fontSize: 13, color: '#4B5563' },
+  dividaValor: { fontSize: 13, fontWeight: 'bold', color: '#1F2937' },
+  parcelaResumo: { fontWeight: 'bold', color: '#1E5631', marginTop: 6, fontSize: 13 },
   totalContainer: {
     backgroundColor: '#E8F3EE',
     padding: 16,
